@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""
+FloodSense - Paho subscriber on GCE (process & evaluate).
+Based on CPC357 Lab Sheet 5 Data_Ingest_Script.py, with Firestore instead of MongoDB.
+Same code as FloodSense_Setup_Guide.md section 9.6; only the configuration now
+comes from environment variables, which Terraform sets in the systemd service.
+"""
+import json, os, threading, time
+from datetime import datetime, timezone
+
+import paho.mqtt.client as mqtt
+from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+# ---------------- Configuration ----------------
+PROJECT_ID = os.environ.get("PROJECT_ID", "floodsense-groupl")   # your GCP project id
+mqtt_broker_address = os.environ.get("MQTT_HOST", "localhost")    # broker runs on this same VM
+MQTT_USER = os.environ.get("MQTT_USER", "")
+MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")               # empty = anonymous (as in lab)
+mqtt_topic = "floodsense/+/+"        # telemetry, snapshot, status of all zones
+LIVE_WRITE_EVERY_S = 5
+HISTORY_EVERY_S = 30
+STALE_S = 30                          # ignore a zone's data older than this
+
+DEFAULT_THRESHOLDS = {
+    "flood_level_pct": 70, "blockage_diff_cm": 5,
+    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "tds_ppm": 500,
+    "mud_score_high": 60,
+}
+
+db = firestore.Client(project=PROJECT_ID)
+lock = threading.Lock()
+thresholds = dict(DEFAULT_THRESHOLDS)
+state = {"zone1": {}, "zone2": {}, "status": {}}
+seen = {"zone1": 0.0, "zone2": 0.0}
+active = {}          # alert type -> Firestore doc id
+suppressed = set()   # alert types cancelled by admin (until condition clears)
+last_cmd = None
+override = None      # control/override doc from FastAPI /control: {"values", "until", "by"}
+cmd_lock = threading.Lock()
+last_live = last_hist = 0.0
+
+def now():
+    return datetime.now(timezone.utc)
+
+# ---------------- Firestore listeners ----------------
+def on_thresholds(doc_snapshot, changes, read_time):
+    for doc in doc_snapshot:
+        with lock:
+            thresholds.update(doc.to_dict() or {})
+        print("Thresholds updated:", thresholds)
+
+def on_cancelled(col_snapshot, changes, read_time):
+    for change in changes:
+        doc = change.document
+        data = doc.to_dict()
+        with lock:
+            if active.get(data.get("type")) == doc.id:
+                print(f"Alert {data['type']} cancelled by admin")
+                active.pop(data["type"], None)
+                suppressed.add(data["type"])
+    publish_commands()
+
+def on_override(doc_snapshot, changes, read_time):
+    global override
+    for doc in doc_snapshot:
+        with lock:
+            override = doc.to_dict() if doc.exists else None
+        print("Manual override:", override)
+    publish_commands()
+
+# ---------------- Alert helpers ----------------
+def open_alert(a_type, severity, details):
+    if a_type in active or a_type in suppressed:
+        return
+    ref = db.collection("alerts").document()
+    ref.set({"type": a_type, "severity": severity, "status": "active", "details": details,
+             "created_at": firestore.SERVER_TIMESTAMP})
+    active[a_type] = ref.id
+    print(f"ALERT OPEN {a_type} ({severity}): {details}")
+
+def close_alert(a_type):
+    suppressed.discard(a_type)               # condition cleared -> allow future alerts
+    doc_id = active.pop(a_type, None)
+    if doc_id:
+        db.collection("alerts").document(doc_id).update(
+            {"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP})
+        print(f"ALERT RESOLVED {a_type}")
+
+def active_override():
+    """The manual override while it is still running, else None."""
+    if override and override.get("until") and override["until"] > now():
+        return override
+    return None
+
+def public_status(cmd):
+    """Plain-language status for the residents' page (live/state.public)."""
+    zone1 = "evacuate" if ("FLOOD" in active or "MUD" in active) else \
+            "warning" if "BLOCKAGE" in active else "safe"
+    zone2 = "warning" if "BLOCKAGE" in active else "safe"
+    return {"zone1": zone1, "zone2": zone2, "road_closed": bool(cmd["barrier"])}
+
+def publish_commands():
+    """Send actuator state to the Feather (retained, compact JSON for simple parsing).
+    A manual override from the dashboard replaces the automatic values until it expires."""
+    global last_cmd
+    with lock:
+        danger = ("FLOOD" in active) or ("MUD" in active)
+        reason = ",".join(sorted(t for t in active if t in ("FLOOD", "MUD"))) or "NONE"
+        muted = bool(suppressed & {"FLOOD", "MUD"}) and not danger
+        cmd = {"alarm": int(danger), "barrier": int(danger), "mute": int(muted), "reason": reason}
+        manual = active_override()
+        if manual:
+            cmd.update({k: int(v) for k, v in manual.get("values", {}).items()
+                        if k in ("alarm", "barrier", "mute")})
+            cmd["reason"] = "MANUAL"
+        public = public_status(cmd)
+    with cmd_lock:
+        if cmd == last_cmd:
+            return
+        last_cmd = cmd
+    client.publish("floodsense/zone1/cmd", json.dumps(cmd, separators=(",", ":")),
+                   qos=1, retain=True)
+    # Show the change on the dashboard right away, not only at the next telemetry write
+    db.collection("live").document("state").set({"cmd": cmd, "public": public}, merge=True)
+    print("Command ->", cmd)
+
+def override_ticker():
+    """Re-check every second so an override ends on time even if no telemetry arrives."""
+    while True:
+        time.sleep(1)
+        try:
+            publish_commands()
+        except Exception as e:  # noqa: BLE001 - keep the ticker alive
+            print("ticker error:", e)
+
+# ---------------- Evaluation ----------------
+def evaluate():
+    t = thresholds
+    z1 = state["zone1"] if time.time() - seen["zone1"] < STALE_S else {}
+    z2 = state["zone2"] if time.time() - seen["zone2"] < STALE_S else {}
+    rain = bool(z1.get("rain"))
+    result = {}
+
+    # 1) Flood risk: both containers high AND raining
+    if z1:
+        a, c = z1.get("levelA_pct", -1), z1.get("levelC_pct", -1)
+        flood = rain and a >= t["flood_level_pct"] and c >= t["flood_level_pct"]
+        result["flood"] = flood
+        if flood:
+            open_alert("FLOOD", "high", {"levelA_pct": a, "levelC_pct": c, "rain": rain})
+        else:
+            close_alert("FLOOD")
+
+    # 2) Drainage blockage: level difference A-B, or image/IR detection
+    if z1 or z2:
+        diff = None
+        if z1 and z2 and z1.get("levelA_cm", -1) >= 0 and z2.get("levelB_cm", -1) >= 0:
+            diff = round(z1["levelA_cm"] - z2["levelB_cm"], 1)
+        image = bool(z2.get("image_blocked")) or bool(z1.get("ir_blocked"))
+        blockage = (diff is not None and diff >= t["blockage_diff_cm"]) or image
+        result.update({"level_diff_cm": diff, "blockage": blockage})
+        if blockage:
+            open_alert("BLOCKAGE", "high" if rain else "medium",
+                       {"level_diff_cm": diff, "image_blocked": z2.get("image_blocked"),
+                        "ir_blocked": z1.get("ir_blocked"), "rain": rain})
+        else:
+            close_alert("BLOCKAGE")
+
+    # 3) Mud flood: turbidity / pH / TDS + rain -> risk score
+    if z1:
+        turb_hi = z1.get("turbidity_ntu", 0) > t["turbidity_ntu"]
+        ph = z1.get("ph", 7)
+        ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
+        tds_hi = z1.get("tds_ppm", 0) > t["tds_ppm"]
+        score = 40 * turb_hi + 20 * ph_bad + 25 * tds_hi + 15 * rain
+        exceeded = turb_hi or ph_bad or tds_hi
+        result.update({"mud_score": score})
+
+        # For the console: how many Zone 1 containers are over the flood level, and each
+        # water-quality value as % of its threshold (100 % = at the limit).
+        over = [p for p in (z1.get("levelA_pct", -1), z1.get("levelC_pct", -1)) if p >= 0]
+        n_over = sum(p >= t["flood_level_pct"] for p in over)
+        result["zone1_over"] = {"count": n_over, "total": len(over),
+                                "pct": round(100 * n_over / len(over)) if over else 0}
+        mid, half = (t["ph_min"] + t["ph_max"]) / 2, (t["ph_max"] - t["ph_min"]) / 2 or 1
+        result["quality_pct"] = {
+            "turbidity": round(100 * z1.get("turbidity_ntu", 0) / (t["turbidity_ntu"] or 1)),
+            "ph": round(100 * abs(ph - mid) / half),
+            "tds": round(100 * z1.get("tds_ppm", 0) / (t["tds_ppm"] or 1)),
+        }
+        if exceeded and score >= t["mud_score_high"]:
+            open_alert("MUD", "high", {"score": score, "turbidity_ntu": z1.get("turbidity_ntu"),
+                                       "ph": ph, "tds_ppm": z1.get("tds_ppm"), "rain": rain})
+        else:
+            close_alert("MUD")
+    return result
+
+# ---------------- MQTT callbacks (same structure as lab) ----------------
+def on_connect(client, userdata, flags, reason_code, properties):
+    if reason_code == 0:
+        print("Successfully connected")
+        client.subscribe(mqtt_topic)
+
+def on_message(client, userdata, message):
+    global last_live, last_hist
+    _, zone, kind = message.topic.split("/")
+    payload = message.payload.decode("utf-8")
+
+    if kind == "status":
+        with lock:
+            state["status"][zone] = payload
+        db.collection("live").document("state").set({"status": state["status"]}, merge=True)
+        return
+    if kind == "cmd":
+        return
+    try:
+        data = json.loads(payload)
+    except ValueError:
+        print("Bad JSON:", payload)
+        return
+
+    if kind == "snapshot":
+        db.collection("live").document("camera").set(
+            {"image_b64": data.get("image_b64"), "blocked": data.get("blocked"),
+             "score": data.get("score"), "ts": firestore.SERVER_TIMESTAMP})
+        return
+
+    # telemetry
+    print(f"Received message: {zone} {payload}")
+    with lock:
+        state[zone] = data
+        seen[zone] = time.time()
+        result = evaluate()
+    publish_commands()
+
+    t = time.time()
+    with cmd_lock:
+        cmd = last_cmd
+    doc = {"zone1": state["zone1"], "zone2": state["zone2"], "eval": result,
+           "active_alerts": list(active.keys()), "updated_at": firestore.SERVER_TIMESTAMP}
+    if cmd:
+        doc.update({"cmd": cmd, "public": public_status(cmd)})
+    if t - last_live >= LIVE_WRITE_EVERY_S:
+        db.collection("live").document("state").set(doc, merge=True)
+        last_live = t
+    if t - last_hist >= HISTORY_EVERY_S:
+        hist = {**doc, "ts": now()}
+        hist.pop("updated_at")
+        db.collection("readings").add(hist)
+        last_hist = t
+        print("Data ingested into Firestore")
+
+# Create a MQTT client instance (Callback API v2 -> no deprecation warning seen in lab)
+client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="floodsense-subscriber")
+if MQTT_PASSWORD:                      # only when Terraform's mqtt_password is set
+    client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+client.on_connect = on_connect
+client.on_message = on_message
+client.connect(mqtt_broker_address, 1883, 60)
+
+# Firestore live listeners (registered after the MQTT client exists, since they publish commands)
+db.collection("config").document("thresholds").on_snapshot(on_thresholds)
+db.collection("alerts").where(filter=FieldFilter("status", "==", "cancelled")).on_snapshot(on_cancelled)
+db.collection("control").document("override").on_snapshot(on_override)
+threading.Thread(target=override_ticker, daemon=True).start()
+
+try:
+    client.loop_forever()
+except KeyboardInterrupt:
+    print("\nScript interrupted by user. Exiting...")
+    client.disconnect()

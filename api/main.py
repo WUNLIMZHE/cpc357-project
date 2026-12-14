@@ -1,0 +1,121 @@
+"""FloodSense Admin API (FastAPI on Cloud Run). Same as FloodSense_Setup_Guide.md section 10.2.
+
+Every admin endpoint requires a Firebase ID token. Public sign-up is disabled
+by Terraform, so only accounts created in the Firebase console can sign in.
+"""
+import os
+from datetime import datetime, timedelta, timezone
+
+import firebase_admin
+from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from firebase_admin import auth as fb_auth
+from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
+from pydantic import BaseModel, Field
+
+PROJECT_ID = os.environ["PROJECT_ID"]
+firebase_admin.initialize_app(options={"projectId": PROJECT_ID})
+db = firestore.Client(project=PROJECT_ID)
+
+app = FastAPI(title="FloodSense Admin API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.environ.get("ALLOWED_ORIGINS", "*").split(","),
+    allow_methods=["*"], allow_headers=["*"],
+)
+
+def require_user(authorization: str = Header(default="")):
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Missing bearer token")
+    try:
+        return fb_auth.verify_id_token(authorization.split(" ", 1)[1])
+    except Exception:
+        raise HTTPException(401, "Invalid or expired token")
+
+class Thresholds(BaseModel):
+    flood_level_pct: float = Field(70, ge=0, le=100)
+    blockage_diff_cm: float = Field(5, ge=0)
+    turbidity_ntu: float = Field(1000, ge=0)
+    ph_min: float = Field(6.0, ge=0, le=14)
+    ph_max: float = Field(8.5, ge=0, le=14)
+    tds_ppm: float = Field(500, ge=0)
+    mud_score_high: float = Field(60, ge=0, le=100)
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.get("/thresholds")
+def get_thresholds(user=Depends(require_user)):
+    doc = db.collection("config").document("thresholds").get()
+    return doc.to_dict() or Thresholds().model_dump()
+
+@app.put("/thresholds")
+def put_thresholds(body: Thresholds, user=Depends(require_user)):
+    data = body.model_dump() | {"updated_by": user.get("email"),
+                                "updated_at": firestore.SERVER_TIMESTAMP}
+    db.collection("config").document("thresholds").set(data)
+    return {"ok": True}
+
+@app.post("/alerts/{alert_id}/cancel")
+def cancel_alert(alert_id: str, user=Depends(require_user)):
+    ref = db.collection("alerts").document(alert_id)
+    snap = ref.get()
+    if not snap.exists:
+        raise HTTPException(404, "Alert not found")
+    if snap.get("status") != "active":
+        raise HTTPException(409, "Alert is not active")
+    ref.update({"status": "cancelled", "cancelled_by": user.get("email"),
+                "cancelled_at": firestore.SERVER_TIMESTAMP})
+    return {"ok": True}
+
+# ---------------- Manual override of the Zone 1 alarm / road barrier ----------------
+# Stored in control/override. The VM subscriber applies it on top of the automatic
+# command until `until`, then automatic control resumes by itself.
+class Control(BaseModel):
+    alarm: int | None = Field(None, ge=0, le=1)
+    barrier: int | None = Field(None, ge=0, le=1)
+    mute: int | None = Field(None, ge=0, le=1)
+    hold_min: int = Field(10, ge=1, le=60)
+    test: bool = False          # "Test alarm": alarm on for 5 seconds
+
+@app.post("/control")
+def set_control(body: Control, user=Depends(require_user)):
+    now = datetime.now(timezone.utc)
+    if body.test:
+        values, until = {"alarm": 1}, now + timedelta(seconds=5)
+    else:
+        values = body.model_dump(include={"alarm", "barrier", "mute"}, exclude_none=True)
+        if not values:
+            raise HTTPException(422, "Set at least one of alarm, barrier, mute")
+        until = now + timedelta(minutes=body.hold_min)
+    db.collection("control").document("override").set(
+        {"values": values, "until": until, "by": user.get("email"), "created_at": firestore.SERVER_TIMESTAMP})
+    return {"ok": True, "until": until.isoformat()}
+
+@app.delete("/control")
+def clear_control(user=Depends(require_user)):
+    db.collection("control").document("override").delete()
+    return {"ok": True}
+
+@app.get("/history")
+def history(hours: int = 24, limit: int = 500, user=Depends(require_user)):
+    since = datetime.now(timezone.utc) - timedelta(hours=min(hours, 24 * 30))
+    q = (db.collection("readings").where(filter=FieldFilter("ts", ">=", since))
+         .order_by("ts").limit(min(limit, 2000)))
+    out = []
+    for d in q.stream():
+        r = d.to_dict()
+        z1, z2 = r.get("zone1", {}), r.get("zone2", {})
+        out.append({"ts": r["ts"].isoformat(), "levelA_cm": z1.get("levelA_cm"),
+                    "levelB_cm": z2.get("levelB_cm"), "levelC_cm": z1.get("levelC_cm"),
+                    "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"),
+                    "tds_ppm": z1.get("tds_ppm"), "rain": z1.get("rain")})
+    return out
+
+@app.get("/alerts/history")
+def alert_history(limit: int = 100, user=Depends(require_user)):
+    q = db.collection("alerts").order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
+    return [{"id": d.id, **{k: (v.isoformat() if hasattr(v, "isoformat") else v)
+                            for k, v in d.to_dict().items()}} for d in q.stream()]

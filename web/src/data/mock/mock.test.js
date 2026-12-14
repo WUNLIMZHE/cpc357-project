@@ -1,0 +1,103 @@
+import { beforeEach, expect, test } from 'vitest'
+import { createMockBackend } from './backend'
+import { sampleHistory } from './history'
+import { SCENARIO_DATA } from './scenarios'
+
+const NOW = 1_800_000_000_000
+let backend
+
+// Read the latest value a subscribe function delivers.
+function current(subscribe, ...args) {
+  let value
+  const unsubscribe = subscribe(...args, (v) => { value = v })
+  unsubscribe()
+  return value
+}
+
+beforeEach(() => {
+  backend = createMockBackend({ now: () => NOW, random: () => 0.5 })
+})
+
+test('flood scenario shows backend flood outputs', () => {
+  backend.setScenario('flood')
+  const live = current(backend.subscribeLive)
+  expect(live.public.zone1).toBe('evacuate')
+  expect(live.cmd.barrier).toBe(1)
+  const alerts = current(backend.subscribeActiveAlerts)
+  expect(alerts).toHaveLength(1)
+  expect(alerts[0].type).toBe('FLOOD')
+})
+
+test('zone2 offline scenario', () => {
+  backend.setScenario('zone2_offline')
+  const live = current(backend.subscribeLive)
+  expect(live.zone2).toBeNull()
+  expect(live.status.zone2).toBe('offline')
+})
+
+test('cancelling twice rejects the second time', async () => {
+  backend.setScenario('flood')
+  const [alert] = current(backend.subscribeActiveAlerts)
+  await backend.cancelAlert(alert.id)
+  expect(current(backend.subscribeActiveAlerts)).toHaveLength(0)
+  await expect(backend.cancelAlert(alert.id)).rejects.toThrow('Alert is not active')
+})
+
+test('control override is stored with its until time', async () => {
+  await backend.sendControl({ barrier: 0, hold_min: 10 })
+  expect(current(backend.subscribeControl).until).toBe(NOW + 600000)
+
+  await backend.sendControl({ test: true })
+  const test5s = current(backend.subscribeControl)
+  expect(test5s.until).toBe(NOW + 5000)
+  expect(test5s.values).toEqual({ alarm: 1 })
+
+  await backend.clearControl()
+  expect(current(backend.subscribeControl)).toBeNull()
+})
+
+test('sample history for one day has 720 ascending rows', () => {
+  const rows = sampleHistory(NOW, 1)
+  expect(rows).toHaveLength(720)
+  expect(rows.every((r, i) => i === 0 || r.ts > rows[i - 1].ts)).toBe(true)
+})
+
+test('every scenario has the backend zone1_over value', () => {
+  for (const data of Object.values(SCENARIO_DATA)) {
+    expect(data.eval.zone1_over).toEqual(expect.objectContaining({ count: expect.any(Number), total: 2 }))
+  }
+})
+
+test('recent readings carry the backend A − B difference', () => {
+  backend.setScenario('blockage')
+  const readings = current(backend.subscribeRecentReadings, 5)
+  expect(readings.at(-1).eval.level_diff_cm).toBe(9.0)
+})
+
+test('history rows include level percentages and A − B difference', async () => {
+  const [row] = await backend.getHistory(1)
+  expect(row).toHaveProperty('levelA_pct')
+  expect(row).toHaveProperty('levelB_pct')
+  expect(row).toHaveProperty('levelC_pct')
+  expect(row.level_diff_cm).toBe(1.5)
+})
+
+test('every scenario has backend water-quality % of limit', () => {
+  for (const data of Object.values(SCENARIO_DATA)) {
+    expect(Object.keys(data.eval.quality_pct).sort()).toEqual(['ph', 'tds', 'turbidity'])
+  }
+})
+
+test('thresholds include the backend flood level in cm per container', async () => {
+  const t = await backend.getThresholds()
+  expect(t.flood_cm).toEqual({ A: expect.any(Number), C: expect.any(Number) })
+})
+
+test('readings and history carry water-quality % of limit', async () => {
+  const readings = current(backend.subscribeRecentReadings, 1)
+  expect(readings[0].eval.quality_pct).toHaveProperty('turbidity')
+  const [row] = await backend.getHistory(1)
+  expect(row).toHaveProperty('turbidity_pct')
+  expect(row).toHaveProperty('ph_pct')
+  expect(row).toHaveProperty('tds_pct')
+})

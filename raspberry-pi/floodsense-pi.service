@@ -1,0 +1,20 @@
+# /etc/systemd/system/floodsense-pi.service
+# Install:  sudo cp floodsense-pi.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now floodsense-pi
+# Logs:     journalctl -u floodsense-pi -f
+[Unit]
+Description=FloodSense Zone 2 node (ultrasonic B + camera A + Gemini)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=floodsense
+WorkingDirectory=/home/floodsense/floodsense
+EnvironmentFile=/home/floodsense/floodsense/pi.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/floodsense/floodsense/venv/bin/python /home/floodsense/floodsense/zone2_node.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

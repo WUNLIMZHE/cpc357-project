@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
+import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
+import { auth, setScenario } from '@/data'
+import HistoryPage from './HistoryPage'
+import PublicPage from './PublicPage'
+import SettingsPage from './SettingsPage'
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+})
+beforeEach(async () => {
+  await act(async () => {
+    await auth.signOut()
+    setScenario('normal')
+  })
+})
+afterEach(cleanup)
+
+const show = (page) => render(<MemoryRouter>{page}</MemoryRouter>)
+
+test('public page: flood means Zone 1 evacuate and road closed, no sensor numbers', async () => {
+  show(<PublicPage />)
+  await act(() => setScenario('flood'))
+  expect(screen.getByTestId('zone1-status')).toHaveTextContent('Evacuate')
+  expect(screen.getByTestId('zone2-status')).toHaveTextContent('Safe')
+  expect(screen.getByText(/Road closed/)).toBeInTheDocument()
+  expect(screen.getByText(/Flash flood risk in Zone 1/)).toBeInTheDocument()
+  expect(document.body.textContent).not.toMatch(/\bcm\b|NTU|ppm/)
+})
+
+test('public page: blockage means both zones warning', async () => {
+  show(<PublicPage />)
+  await act(() => setScenario('blockage'))
+  expect(screen.getByTestId('zone1-status')).toHaveTextContent('Warning')
+  expect(screen.getByTestId('zone2-status')).toHaveTextContent('Warning')
+})
+
+test('public page: sign in link when signed out, console link when signed in', async () => {
+  show(<PublicPage />)
+  expect(screen.getByRole('link', { name: /Sign in/ })).toHaveAttribute('href', '/login')
+  await act(() => auth.signIn('op@floodsense.test', 'x'))
+  expect(screen.getByRole('link', { name: /Operator console/ })).toHaveAttribute('href', '/')
+})
+
+test('settings: invalid pH range blocks save', async () => {
+  const user = userEvent.setup()
+  await act(() => auth.signIn('op@floodsense.test', 'x'))
+  show(<SettingsPage />)
+  const phMin = await screen.findByLabelText(/pH min/)
+  await user.clear(phMin)
+  await user.type(phMin, '9')
+  expect(screen.getByText('Must be lower than pH max')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled()
+})
+
+test('settings: signed out cannot save', async () => {
+  show(<SettingsPage />)
+  expect(await screen.findByText(/Sign in to edit thresholds/)).toBeInTheDocument()
+})
+
+test('history: shows alert history with resolved and cancelled alerts', async () => {
+  await act(() => setScenario('flood'))
+  await act(() => setScenario('normal'))
+  await act(() => auth.signIn('op@floodsense.test', 'x'))
+  show(<HistoryPage />)
+  await waitFor(() => expect(screen.getAllByText('resolved').length).toBeGreaterThan(0))
+  expect(screen.getByRole('tab', { name: '7 days' })).toBeInTheDocument()
+})
+
+test('history: signed out asks to sign in instead of calling the API', async () => {
+  show(<HistoryPage />)
+  expect(await screen.findByText(/Sign in to view history/)).toBeInTheDocument()
+})

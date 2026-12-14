@@ -1,0 +1,89 @@
+#!/bin/bash
+# FloodSense broker VM bootstrap = Lab Sheet 5 §2 automated.
+# Runs on EVERY boot, so every step is safe to repeat. Log: /var/log/floodsense-startup.log
+set -euo pipefail
+exec > >(tee -a /var/log/floodsense-startup.log) 2>&1
+echo "=== startup $(date -u) ==="
+
+# --- 1. Swap: e2-micro only has ~1 GB RAM -------------------------------------
+if [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile
+  chmod 600 /swapfile
+  mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+swapon /swapfile 2>/dev/null || true
+
+# --- 2. Packages (Lab §2.1 + §2.4; Python libs in a venv because of PEP 668) ----
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v mosquitto >/dev/null; then
+  apt-get update
+  apt-get install -y mosquitto mosquitto-clients python3-venv
+fi
+
+PKGS="paho-mqtt>=2.0 google-cloud-firestore>=2.16 firebase-admin>=6.5"
+mkdir -p /opt/floodsense
+[ -d /opt/floodsense/venv ] || python3 -m venv /opt/floodsense/venv
+if [ "$(cat /opt/floodsense/.pkgs 2>/dev/null)" != "$PKGS" ]; then
+  /opt/floodsense/venv/bin/pip install --upgrade pip
+  /opt/floodsense/venv/bin/pip install $PKGS
+  echo "$PKGS" > /opt/floodsense/.pkgs
+fi
+
+# --- 3. Mosquitto (Lab §2.2): listen on all interfaces ---------------------------
+# Ubuntu's default mosquitto.conf already has persistence, log_dest and
+# include_dir (same as the lab file), so only the listener settings go here.
+%{ if mqtt_password == "" ~}
+cat > /etc/mosquitto/conf.d/floodsense.conf <<'EOF'
+listener 1883 0.0.0.0
+allow_anonymous true
+EOF
+rm -f /etc/mosquitto/passwd
+%{ else ~}
+cat > /etc/mosquitto/conf.d/floodsense.conf <<'EOF'
+listener 1883 0.0.0.0
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+EOF
+rm -f /etc/mosquitto/passwd
+touch /etc/mosquitto/passwd
+mosquitto_passwd -b /etc/mosquitto/passwd '${mqtt_user}' '${mqtt_password}'
+chown root:mosquitto /etc/mosquitto/passwd
+chmod 640 /etc/mosquitto/passwd
+%{ endif ~}
+
+systemctl enable mosquitto
+systemctl restart mosquitto
+
+# --- 4. Paho subscriber (Lab §5, Firestore instead of MongoDB) -----------------
+cat > /opt/floodsense/subscriber.py <<'PYEOF'
+${subscriber_py}
+PYEOF
+
+cat > /etc/systemd/system/floodsense-subscriber.service <<'EOF'
+[Unit]
+Description=FloodSense MQTT subscriber (process & evaluate)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Environment=PROJECT_ID=${project_id}
+Environment=MQTT_HOST=localhost
+Environment=MQTT_USER=${mqtt_user}
+Environment=MQTT_PASSWORD=${mqtt_password}
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/floodsense
+ExecStart=/opt/floodsense/venv/bin/python /opt/floodsense/subscriber.py
+Restart=always
+RestartSec=5
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable floodsense-subscriber
+systemctl restart floodsense-subscriber
+
+echo "=== startup done $(date -u) ==="

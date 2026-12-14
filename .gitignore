@@ -1,0 +1,13 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+infra/terraform.tfvars
+# Secrets: never commit these
+*-key.json
+pi.env
+.env
+# Build output
+node_modules/
+web/dist/
+__pycache__/

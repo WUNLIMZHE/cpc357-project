@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""
+FloodSense - Zone 2 node (Raspberry Pi 4)
+
+ - Ultrasonic B  -> water level of downstream Container B
+ - Camera A      -> image-based blockage detection at Container A's outlet
+ - Gemini        -> optional "second opinion" on the outlet photo (Vertex AI or AI Studio key)
+
+Publishes (same topics/fields the VM subscriber and the dashboard already use):
+  floodsense/zone2/telemetry  every 5 s   {"levelB_cm", "levelB_pct", "image_blocked", "image_score", ...}
+  floodsense/zone2/snapshot   every 30 s  {"image_b64", "blocked", "score"}
+  floodsense/zone2/status     online / offline (retained, LWT)
+Listens:
+  floodsense/zone2/cmd        {"capture":1} -> send a snapshot now, {"recalibrate":1} -> new reference image
+
+Blockage detection (local, explainable, no model file needed):
+  1. --calibrate saves reference.jpg with Container A UNBLOCKED.
+  2. Each cycle: crop the ROI around A's outlet, grey + blur, absdiff with the reference.
+  3. image_score = fraction of ROI pixels that changed by > PIXEL_DIFF grey levels.
+  4. score > BLOCK_SCORE for CONSECUTIVE frames  -> locally "blocked".
+  5. If Gemini is configured, it checks the crop when the local result is "blocked" or
+     borderline. Gemini "clear" overrules a local "blocked" (e.g. a hand or shadow), Gemini
+     "blocked" confirms it. If Gemini fails or isn't configured, the local result is used.
+
+Configuration comes from environment variables, normally the file pi.env next to this
+script (systemd loads it with EnvironmentFile=, and this script also reads it when run by hand).
+See pi.env.example.
+
+Usage:
+  python3 zone2_node.py --calibrate   # Container A unblocked, camera fixed in place
+  python3 zone2_node.py --once        # one reading printed, no MQTT (bench test)
+  python3 zone2_node.py               # run (what the systemd service does)
+  python3 zone2_node.py --no-ai       # run without Gemini
+"""
+import argparse, base64, json, os, sys, threading, time
+
+import cv2
+import paho.mqtt.client as mqtt
+from gpiozero import DigitalInputDevice, DigitalOutputDevice
+from picamera2 import Picamera2
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+# ---------------- Configuration ----------------
+def load_env_file(path):
+    """Minimal KEY=VALUE reader so `python3 zone2_node.py` works without systemd.
+    Variables already set in the environment (e.g. by systemd) win."""
+    if not os.path.exists(path):
+        return
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env_file(os.path.join(HERE, "pi.env"))
+env = os.environ.get
+
+MQTT_SERVER = env("MQTT_SERVER", "")             # terraform output -raw broker_ip
+MQTT_PORT = int(env("MQTT_PORT", "1883"))
+MQTT_USER = env("MQTT_USER", "floodsense")
+MQTT_PASSWORD = env("MQTT_PASSWORD", "")          # empty = anonymous (Terraform default)
+CLIENT_ID = "FloodSense-RPi-Zone2-GroupL"
+T_TELEMETRY = "floodsense/zone2/telemetry"
+T_SNAPSHOT = "floodsense/zone2/snapshot"
+T_STATUS = "floodsense/zone2/status"
+T_CMD = "floodsense/zone2/cmd"
+
+TRIG_PIN, ECHO_PIN = 23, 24                       # BCM (physical 16 / 18), ECHO via 1k/2k divider
+SENSOR_HEIGHT_B_CM = float(env("SENSOR_HEIGHT_B_CM", "20.0"))  # sensor face -> bottom of EMPTY container B
+MAX_LEVEL_B_CM = float(env("MAX_LEVEL_B_CM", "15.0"))          # water depth that counts as 100 %
+TELEMETRY_EVERY_S = 5
+SNAPSHOT_EVERY_S = 30
+
+REF_PATH = os.path.join(HERE, "reference.jpg")
+ROI = tuple(int(v) for v in env("ROI", "200,180,240,200").split(","))  # x,y,w,h in the 640x480 frame
+PIXEL_DIFF = 35            # grey-level change to count a pixel as "changed"
+BLOCK_SCORE = float(env("BLOCK_SCORE", "0.12"))  # fraction of ROI changed => blocked
+BORDERLINE = 0.6           # score above BORDERLINE * BLOCK_SCORE = "unsure" -> ask Gemini
+CONSECUTIVE = 2
+
+GEMINI_MODEL = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MIN_INTERVAL_S = int(env("GEMINI_MIN_INTERVAL_S", "60"))  # at most one call per minute
+GEMINI_PROMPT = (
+    "This photo shows the outlet of a small water container used as a model storm drain. "
+    "The outlet leads into a pipe. Is the outlet blocked or obstructed by debris, a plastic "
+    "bag/pack or any object? Ignore water colour, reflections and lighting changes. "
+    'Answer with JSON only: {"blocked": true|false, "reason": "<max 12 words>"}'
+)
+
+
+# ---------------- Ultrasonic B ----------------
+class Ultrasonic:
+    """Raw HC-SR04 timing (same as pi_hw_test.py). read() returns cm or None."""
+
+    def __init__(self):
+        self.trig = DigitalOutputDevice(TRIG_PIN, initial_value=False)
+        self.echo = DigitalInputDevice(ECHO_PIN, pull_up=None, active_state=True)
+        time.sleep(0.1)
+
+    def read_once(self, timeout=0.03):
+        if self.echo.value:
+            return None
+        self.trig.on(); time.sleep(0.00001); self.trig.off()
+        t0 = time.perf_counter()
+        while not self.echo.value:
+            if time.perf_counter() - t0 > timeout:
+                return None
+        start = time.perf_counter()
+        while self.echo.value:
+            if time.perf_counter() - start > timeout:
+                return None
+        d = (time.perf_counter() - start) * 34300 / 2
+        return d if 2 <= d <= 400 else None
+
+    def read(self, n=5):
+        good = []
+        for _ in range(n):
+            d = self.read_once()
+            if d is not None:
+                good.append(d)
+            time.sleep(0.06)            # let the previous ping die out
+        if not good:
+            return None
+        good.sort()
+        return good[len(good) // 2]     # median
+
+    def close(self):
+        self.trig.close(); self.echo.close()
+
+
+def level_b(us):
+    """(level_cm, level_pct, dist_cm). -1 values when the sensor fails, which the
+    subscriber treats as 'no reading' (it checks levelB_cm >= 0)."""
+    dist = us.read()
+    if dist is None:
+        return -1, -1, -1
+    level = max(0.0, min(SENSOR_HEIGHT_B_CM - dist, MAX_LEVEL_B_CM))
+    return round(level, 1), round(level / MAX_LEVEL_B_CM * 100), round(dist, 1)
+
+
+# ---------------- Camera A ----------------
+picam2 = None
+
+
+def start_camera():
+    global picam2
+    picam2 = Picamera2()
+    picam2.configure(picam2.create_still_configuration(main={"size": (640, 480), "format": "RGB888"}))
+    picam2.start()
+    time.sleep(2)                       # auto-exposure settle
+
+
+def capture():
+    return picam2.capture_array()       # "RGB888" in picamera2 = BGR order, OpenCV-ready
+
+
+def roi_gray(frame):
+    x, y, w, h = ROI
+    g = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+    return cv2.GaussianBlur(g, (7, 7), 0)
+
+
+def calibrate():
+    frame = capture()
+    cv2.imwrite(REF_PATH, frame)
+    x, y, w, h = ROI
+    preview = frame.copy()
+    cv2.rectangle(preview, (x, y), (x + w, y + h), (0, 0, 255), 2)
+    preview_path = os.path.join(HERE, "reference_roi_preview.jpg")
+    cv2.imwrite(preview_path, preview)
+    print(f"Saved {REF_PATH}\nCheck {preview_path}: the red box must cover Container A's outlet.\n"
+          f"If not, set ROI=x,y,w,h in pi.env and run --calibrate again.")
+
+
+def jpeg(img, quality):
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+    return buf.tobytes() if ok else b""
+
+
+def thumbnail_b64(frame):
+    return base64.b64encode(jpeg(cv2.resize(frame, (320, 240)), 60)).decode()
+
+
+def outlet_crop(frame, pad=40):
+    """ROI plus some margin, so Gemini sees the context around the outlet."""
+    x, y, w, h = ROI
+    H, W = frame.shape[:2]
+    return frame[max(0, y - pad):min(H, y + h + pad), max(0, x - pad):min(W, x + w + pad)]
+
+
+# ---------------- Gemini second opinion ----------------
+class GeminiChecker:
+    """Wraps google-genai. Disabled (returns None) when the SDK or credentials are missing.
+    Credentials: Vertex AI via GOOGLE_GENAI_USE_VERTEXAI + GOOGLE_APPLICATION_CREDENTIALS
+    (terraform output pi_env), or an AI Studio key in GOOGLE_API_KEY."""
+
+    def __init__(self, enabled):
+        self.client = None
+        self.last_call = 0.0
+        self.last = {"blocked": None, "reason": None}
+        if not enabled:
+            print("Gemini: disabled (--no-ai)")
+            return
+        if not (env("GOOGLE_API_KEY") or env("GOOGLE_GENAI_USE_VERTEXAI", "").lower() == "true"):
+            print("Gemini: not configured (no GOOGLE_API_KEY / GOOGLE_GENAI_USE_VERTEXAI) -> local detection only")
+            return
+        try:
+            from google import genai
+            from google.genai import types
+            self.types = types
+            self.client = genai.Client(http_options=types.HttpOptions(timeout=15000))
+            print(f"Gemini: enabled, model {GEMINI_MODEL}")
+        except Exception as e:  # noqa: BLE001 - any SDK/credential problem -> run without AI
+            print(f"Gemini: unavailable ({e}) -> local detection only")
+
+    def check(self, frame):
+        """Returns True/False, or None when skipped (rate limit) or failed."""
+        if self.client is None or time.time() - self.last_call < GEMINI_MIN_INTERVAL_S:
+            return None
+        self.last_call = time.time()
+        try:
+            resp = self.client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=[self.types.Part.from_bytes(data=jpeg(outlet_crop(frame), 85), mime_type="image/jpeg"),
+                          GEMINI_PROMPT],
+                config=self.types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
+            )
+            data = json.loads(resp.text)
+            self.last = {"blocked": bool(data.get("blocked")), "reason": str(data.get("reason", ""))[:100]}
+            print(f"Gemini: {self.last}")
+            return self.last["blocked"]
+        except Exception as e:  # noqa: BLE001 - network, quota, bad JSON...
+            print(f"Gemini error: {e}")
+            return None
+
+
+# ---------------- MQTT ----------------
+flags_lock = threading.Lock()
+cmd_flags = {"capture": False, "recalibrate": False}
+
+
+def on_connect(client, userdata, flags, reason_code, properties=None):
+    print("MQTT connected, rc =", reason_code)
+    client.publish(T_STATUS, "online", qos=1, retain=True)
+    client.subscribe(T_CMD, qos=1)
+
+
+def on_disconnect(client, userdata, *args):
+    print("MQTT disconnected, paho will reconnect...")
+
+
+def on_message(client, userdata, msg):
+    try:
+        cmd = json.loads(msg.payload.decode())
+    except ValueError:
+        return
+    with flags_lock:
+        cmd_flags["capture"] |= bool(cmd.get("capture"))
+        cmd_flags["recalibrate"] |= bool(cmd.get("recalibrate"))
+
+
+def make_client():
+    try:  # paho-mqtt 2.x (Raspberry Pi OS Trixie)
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=CLIENT_ID)
+    except AttributeError:  # paho-mqtt 1.x
+        client = mqtt.Client(client_id=CLIENT_ID)
+    if MQTT_PASSWORD:
+        client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    client.on_connect = on_connect
+    client.on_disconnect = on_disconnect
+    client.on_message = on_message
+    client.will_set(T_STATUS, "offline", qos=1, retain=True)
+    client.reconnect_delay_set(min_delay=1, max_delay=30)
+    return client
+
+
+# ---------------- Main loop ----------------
+class BlockageDetector:
+    def __init__(self, gemini):
+        self.gemini = gemini
+        self.ref = self.load_ref()
+        self.hits = 0
+        self.ai = None                  # last Gemini verdict for the current event
+
+    @staticmethod
+    def load_ref():
+        img = cv2.imread(REF_PATH)
+        if img is None:
+            sys.exit("No reference.jpg - run `python3 zone2_node.py --calibrate` first (Container A unblocked).")
+        return roi_gray(img)
+
+    def update(self, frame):
+        score = float((cv2.absdiff(roi_gray(frame), self.ref) > PIXEL_DIFF).mean())
+        self.hits = self.hits + 1 if score > BLOCK_SCORE else 0
+        local = self.hits >= CONSECUTIVE
+        unsure = not local and score > BORDERLINE * BLOCK_SCORE
+
+        if local or unsure:
+            verdict = self.gemini.check(frame)      # rate-limited, None = no new answer
+            if verdict is not None:
+                self.ai = verdict
+        else:
+            self.ai = None                          # scene back to normal -> forget old verdict
+
+        if self.ai is None:
+            blocked = local                         # no AI opinion -> trust local detection
+        else:
+            blocked = self.ai                       # AI confirms, overrules, or catches borderline
+        return {"image_blocked": blocked, "image_score": round(score, 3), "local_blocked": local,
+                "ai_blocked": self.ai, "ai_reason": self.gemini.last["reason"] if self.ai is not None else None}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="FloodSense Zone 2 node")
+    ap.add_argument("--calibrate", action="store_true", help="save reference image (Container A unblocked)")
+    ap.add_argument("--once", action="store_true", help="print one reading, no MQTT")
+    ap.add_argument("--no-ai", action="store_true", help="never call Gemini")
+    args = ap.parse_args()
+
+    start_camera()
+    if args.calibrate:
+        calibrate(); picam2.stop()
+        return
+
+    us = Ultrasonic()
+    detector = BlockageDetector(GeminiChecker(enabled=not args.no_ai))
+
+    if args.once:
+        lvl_cm, lvl_pct, dist = level_b(us)
+        print({"levelB_cm": lvl_cm, "levelB_pct": lvl_pct, "distB_cm": dist, **detector.update(capture())})
+        us.close(); picam2.stop()
+        return
+
+    if not MQTT_SERVER:
+        sys.exit("MQTT_SERVER is not set - put MQTT_SERVER=<terraform output broker_ip> in pi.env")
+
+    client = make_client()
+    client.connect_async(MQTT_SERVER, MQTT_PORT, 60)   # doesn't crash if Wi-Fi/VM isn't up yet
+    client.loop_start()
+    print(f"Zone 2 node running -> {MQTT_SERVER}:{MQTT_PORT}")
+
+    last_snap = 0.0
+    try:
+        while True:
+            t0 = time.time()
+            with flags_lock:
+                recal, force_snap = cmd_flags["recalibrate"], cmd_flags["capture"]
+                cmd_flags["recalibrate"] = cmd_flags["capture"] = False
+            if recal:
+                calibrate()
+                detector.ref = detector.load_ref()
+                detector.hits, detector.ai = 0, None
+
+            frame = capture()
+            img = detector.update(frame)
+            lvl_cm, lvl_pct, dist = level_b(us)
+
+            payload = {"device": "rpi-zone2", "levelB_cm": lvl_cm, "levelB_pct": lvl_pct,
+                       "distB_cm": dist, **img}
+            client.publish(T_TELEMETRY, json.dumps(payload))
+            print(payload)
+
+            if force_snap or time.time() - last_snap >= SNAPSHOT_EVERY_S:
+                client.publish(T_SNAPSHOT, json.dumps(
+                    {"device": "rpi-zone2", "blocked": img["image_blocked"], "score": img["image_score"],
+                     "image_b64": thumbnail_b64(frame)}))
+                last_snap = time.time()
+
+            time.sleep(max(0.0, TELEMETRY_EVERY_S - (time.time() - t0)))
+    except KeyboardInterrupt:
+        print("\nStopped by user.")
+    finally:
+        try:
+            client.publish(T_STATUS, "offline", qos=1, retain=True).wait_for_publish(2)
+        except (RuntimeError, ValueError):
+            pass                        # not connected: the broker sends the LWT "offline" instead
+        client.loop_stop(); client.disconnect()
+        us.close(); picam2.stop()
+
+
+if __name__ == "__main__":
+    main()

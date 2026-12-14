@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+project_id = "floodsense-groupl"
+
+# Optional: require a login on Mosquitto. Empty (default) = anonymous, as in
+# Lab Sheet 5 and the current Feather/Pi code. If you set it, also add the
+# username/password to client.connect() on the Feather and the Pi.
+# mqtt_password = "a-long-random-password"
+
+# Optional: email alerts as the credit is used (Billing > Account management).
+# billing_account_id = "0192A5-CEFA19-819307"
+# monthly_budget     = 5
+
+# Optional: allow local React dev to call the API too
+# allowed_origins = "https://floodsense-groupl.web.app,http://localhost:5173"

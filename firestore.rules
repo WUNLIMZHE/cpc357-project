@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// Deployed by Terraform (infra/firebase.tf), NOT by `firebase deploy`.
+// These rules only apply to browsers. The VM subscriber and FastAPI use
+// service accounts, which bypass them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /live/{doc}     { allow read: if true;  allow write: if false; }
+    match /readings/{doc} { allow read: if true;  allow write: if false; }
+    match /alerts/{doc}   { allow read: if true;  allow write: if false; }
+    match /config/{doc}   { allow read: if request.auth != null; allow write: if false; }
+    // Manual override (written by FastAPI /control): signed-in operators can see who set it
+    match /control/{doc}  { allow read: if request.auth != null; allow write: if false; }
+  }
+}
