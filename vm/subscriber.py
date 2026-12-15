@@ -62,11 +62,13 @@ def on_cancelled(col_snapshot, changes, read_time):
     publish_commands()
 
 def on_override(doc_snapshot, changes, read_time):
+    # When the doc is deleted ("Return to automatic"), the Python client calls us with an
+    # EMPTY doc_snapshot list, so we must clear the override when no existing doc is passed.
     global override
-    for doc in doc_snapshot:
-        with lock:
-            override = doc.to_dict() if doc.exists else None
-        print("Manual override:", override)
+    docs = [d for d in doc_snapshot if d.exists]
+    with lock:
+        override = docs[0].to_dict() if docs else None
+    print("Manual override:", override)
     publish_commands()
 
 # ---------------- Alert helpers ----------------
