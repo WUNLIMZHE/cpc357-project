@@ -27,6 +27,10 @@ DEFAULT_THRESHOLDS = {
     "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "tds_ppm": 500,
     "mud_score_high": 60,
 }
+# Mud risk score points (sum 100). Turbidity measures suspended sediment directly, so it
+# leads; rain is the runoff trigger; TDS and pH only support it (runoff usually dilutes
+# TDS, and pH is not mud-specific). Without high turbidity the score stays at most 50.
+MUD_WEIGHTS = {"turbidity": 50, "rain": 25, "tds": 15, "ph": 10}
 
 db = firestore.Client(project=PROJECT_ID)
 lock = threading.Lock()
@@ -182,7 +186,8 @@ def evaluate():
         ph = z1.get("ph", 7)
         ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
         tds_hi = z1.get("tds_ppm", 0) > t["tds_ppm"]
-        score = 40 * turb_hi + 20 * ph_bad + 25 * tds_hi + 15 * rain
+        w = MUD_WEIGHTS
+        score = w["turbidity"] * turb_hi + w["ph"] * ph_bad + w["tds"] * tds_hi + w["rain"] * rain
         exceeded = turb_hi or ph_bad or tds_hi
         result.update({"mud_score": score})
 
