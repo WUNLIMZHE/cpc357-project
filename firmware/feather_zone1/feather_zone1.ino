@@ -44,7 +44,7 @@ const char* WIFI_SSID = "cslab";
 const char* WIFI_PWD  = "aksesg31";
 
 // MQTT configuration
-const char* MQTT_SERVER       = "34.xx.xx.xx";               // VM static external IP
+const char* MQTT_SERVER       = "34.121.216.97";            // VM static external IP
 const int   MQTT_PORT         = 1883;                        // Non-TLS communication port
 const char* MQTT_TOPIC        = "floodsense/zone1/telemetry";
 const char* MQTT_CMD_TOPIC    = "floodsense/zone1/cmd";      // [FloodSense]
@@ -260,6 +260,13 @@ void loop() {
     rainState ? "true" : "false", irBlocked ? "true" : "false",
     turbV, ntu, phV, ph, ec, tds, localFlood ? "true" : "false", millis() / 1000);
 
+  // Human-readable line for the Serial Monitor only (not published). The raw
+  // distances show why a level reads 0 or -1 (no echo, or sensor too close/far).
+  Serial.printf("[A] dist %.1f cm -> level %.1f cm (%.0f%%) | [C] dist %.1f cm -> level %.1f cm (%.0f%%) | "
+                "rain %s | IR %s | turb %.2f V = %.0f NTU | pH %.2f V = %.2f | EC %.2f V = %.3f mS/cm (%.0f ppm)\n",
+                dA, levelA, pctA, dC, levelC, pctC,
+                rainState ? "WET" : "dry", irBlocked ? "BLOCKED" : "clear",
+                turbV, ntu, phV, ph, ecV, ec, tds);
   Serial.println(buffer);
   if (client.connected()) {
     if (!client.publish(MQTT_TOPIC, buffer)) {
