@@ -56,6 +56,16 @@ test('control override is stored with its until time', async () => {
   expect(current(backend.subscribeControl)).toBeNull()
 })
 
+test('a forever override has no until time and stays until cleared', async () => {
+  await backend.sendControl({ alarm: 0, forever: true })
+  const forever = current(backend.subscribeControl)
+  expect(forever.until).toBeNull()
+  expect(forever.values).toEqual({ alarm: 0 })
+
+  await backend.clearControl()
+  expect(current(backend.subscribeControl)).toBeNull()
+})
+
 test('sample history for one day has 720 ascending rows', () => {
   const rows = sampleHistory(NOW, 1)
   expect(rows).toHaveLength(720)

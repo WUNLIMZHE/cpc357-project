@@ -78,6 +78,7 @@ class Control(BaseModel):
     barrier: int | None = Field(None, ge=0, le=1)
     mute: int | None = Field(None, ge=0, le=1)
     hold_min: int = Field(10, ge=1, le=60)
+    forever: bool = False       # no expiry: lasts until DELETE /control ("Return to automatic")
     test: bool = False          # "Test alarm": alarm on for 5 seconds
 
 @app.post("/control")
@@ -89,10 +90,10 @@ def set_control(body: Control, user=Depends(require_user)):
         values = body.model_dump(include={"alarm", "barrier", "mute"}, exclude_none=True)
         if not values:
             raise HTTPException(422, "Set at least one of alarm, barrier, mute")
-        until = now + timedelta(minutes=body.hold_min)
+        until = None if body.forever else now + timedelta(minutes=body.hold_min)
     db.collection("control").document("override").set(
         {"values": values, "until": until, "by": user.get("email"), "created_at": firestore.SERVER_TIMESTAMP})
-    return {"ok": True, "until": until.isoformat()}
+    return {"ok": True, "until": until.isoformat() if until else None}
 
 @app.delete("/control")
 def clear_control(user=Depends(require_user)):

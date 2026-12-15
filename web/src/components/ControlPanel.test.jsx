@@ -22,3 +22,10 @@ test('a running override shows the countdown', () => {
   render(<ControlPanel cmd={cmd} override={{ values: { barrier: 0 }, until: Date.now() + 65000 }} canAct />)
   expect(screen.getByText(/auto resumes in 1:0[45]/)).toBeInTheDocument()
 })
+
+test('a forever override has no countdown and offers Return to automatic', () => {
+  render(<ControlPanel cmd={cmd} override={{ values: { alarm: 0 }, until: null }} canAct />)
+  expect(screen.getByText(/until you return to automatic/)).toBeInTheDocument()
+  expect(screen.queryByText(/auto resumes in/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Return to automatic/ })).toBeInTheDocument()
+})

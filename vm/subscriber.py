@@ -36,7 +36,7 @@ seen = {"zone1": 0.0, "zone2": 0.0}
 active = {}          # alert type -> Firestore doc id
 suppressed = set()   # alert types cancelled by admin (until condition clears)
 last_cmd = None
-override = None      # control/override doc from FastAPI /control: {"values", "until", "by"}
+override = None      # control/override doc from FastAPI /control: {"values", "until", "by"}; until=None = forever
 cmd_lock = threading.Lock()
 last_live = last_hist = 0.0
 
@@ -90,8 +90,9 @@ def close_alert(a_type):
         print(f"ALERT RESOLVED {a_type}")
 
 def active_override():
-    """The manual override while it is still running, else None."""
-    if override and override.get("until") and override["until"] > now():
+    """The manual override while it is still running, else None.
+    until=None is a 'forever' override that runs until the doc is deleted."""
+    if override and (override.get("until") is None or override["until"] > now()):
         return override
     return None
 

@@ -29,7 +29,8 @@ export function createMockBackend({ now = Date.now, random = Math.random } = {})
   }
 
   function activeOverride() {
-    return override && now() < override.until ? override : null
+    // until === null means a 'forever' override that lasts until cleared
+    return override && (override.until === null || now() < override.until) ? override : null
   }
 
   function tick() {
@@ -106,10 +107,10 @@ export function createMockBackend({ now = Date.now, random = Math.random } = {})
       )
       tick()
     },
-    async sendControl({ test, hold_min = 10, ...values }) {
+    async sendControl({ test, forever = false, hold_min = 10, ...values }) {
       override = test
         ? { values: { alarm: 1 }, until: now() + 5000, by: user?.email ?? null }
-        : { values, until: now() + hold_min * 60000, by: user?.email ?? null }
+        : { values, until: forever ? null : now() + hold_min * 60000, by: user?.email ?? null }
       tick()
     },
     async clearControl() {

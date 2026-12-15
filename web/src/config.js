@@ -20,7 +20,7 @@ export const DEFAULT_THRESHOLDS = {
   mud_score_high: 60,
 }
 
-export const HOLD_OPTIONS = [5, 10, 30]
+export const HOLD_OPTIONS = [5, 10, 30, 'forever'] // 'forever' = until Return to automatic
 export const DEFAULT_HOLD_MIN = 10
 
 export const ALERT_LABELS = {

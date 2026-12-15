@@ -30,13 +30,20 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
   const [busy, setBusy] = useState(false)
 
   const danger = alerts.some((a) => a.type === 'FLOOD' || a.type === 'MUD')
-  const overrideActive = override && override.until > now
+  // until === null is a 'forever' override: it runs until someone returns to automatic
+  const overrideActive = override && (override.until === null || override.until > now)
 
   async function send(command) {
     setBusy(true)
     try {
       await sendControl(command)
-      toast.success(command.test ? 'Test alarm sent (5 s)' : `Manual override for ${command.hold_min} min`)
+      toast.success(
+        command.test
+          ? 'Test alarm sent (5 s)'
+          : command.forever
+            ? 'Manual override until you return to automatic'
+            : `Manual override for ${command.hold_min} min`,
+      )
     } catch (err) {
       toast.error(err.message)
     } finally {
@@ -45,7 +52,7 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
   }
 
   function request(values) {
-    const command = { ...values, hold_min: Number(holdMin) }
+    const command = holdMin === 'forever' ? { ...values, forever: true } : { ...values, hold_min: Number(holdMin) }
     // Opening the road or muting during a flood/mud alert needs a second click.
     if (danger && (values.barrier === 0 || values.mute === 1)) setPending(command)
     else send(command)
@@ -82,7 +89,10 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
           {overrideActive ? (
             <div className="flex items-center justify-between gap-2">
               <span>
-                <b>Manual override</b> — auto resumes in {countdown(override.until, now)}
+                <b>Manual override</b> —{' '}
+                {override.until === null
+                  ? 'until you return to automatic'
+                  : `auto resumes in ${countdown(override.until, now)}`}
                 {override.by ? ` (by ${override.by})` : ''}
               </span>
               <Button size="sm" variant="outline" disabled={!canAct} onClick={backToAutomatic}>
@@ -102,7 +112,7 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
             </SelectTrigger>
             <SelectContent>
               {HOLD_OPTIONS.map((m) => (
-                <SelectItem key={m} value={String(m)}>{m} min</SelectItem>
+                <SelectItem key={m} value={String(m)}>{m === 'forever' ? 'Forever' : `${m} min`}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -129,7 +139,7 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
             <AlertDialogTitle>A flood or mud alert is active</AlertDialogTitle>
             <AlertDialogDescription>
               {pending?.barrier === 0 ? 'Opening the road' : 'Muting the alarm'} now overrides the automatic safety
-              response for {pending?.hold_min} minutes. Continue?
+              response {pending?.forever ? 'until you return to automatic' : `for ${pending?.hold_min} minutes`}. Continue?
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

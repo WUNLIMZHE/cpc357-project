@@ -66,7 +66,7 @@ export function subscribeControl(cb) {
     doc(db, 'control', 'override'),
     (snap) => {
       const data = snap.data()
-      cb(data ? { ...data, until: toMs(data.until) } : null)
+      cb(data ? { ...data, until: toMs(data.until) ?? null } : null)
     },
     // Signed-out visitors may not read this document (firestore.rules) — show "Automatic".
     () => cb(null),
