@@ -34,5 +34,7 @@ export default defineConfig({
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, 'src') },
   },
-  test: { environment: 'node' },
+  // Tests always run against the mock backend, even when CI (or a local .env)
+  // sets VITE_DATA_SOURCE=live for the production build.
+  test: { environment: 'node', env: { VITE_DATA_SOURCE: 'mock' } },
 })
