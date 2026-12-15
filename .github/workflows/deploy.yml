@@ -51,13 +51,22 @@ jobs:
           terraform apply -auto-approve -var="api_image=$IMAGE"
 
       # Live-mode settings for the PWA, straight from Terraform. None of these are
-      # secret (they ship in the browser bundle). Vite reads VITE_* from the environment.
+      # secret (they ship in the browser bundle). Vite reads VITE_* from the environment
+      # and bakes them in at build time, so changing the data source needs a redeploy.
+      # Data source: repo variable DATA_SOURCE (Settings > Secrets and variables >
+      # Actions > Variables), "live" (default) or "mock" (in-browser demo data).
       - name: Web config from Terraform outputs
         working-directory: infra
+        env:
+          DATA_SOURCE: ${{ vars.DATA_SOURCE || 'live' }}
         run: |
+          case "$DATA_SOURCE" in
+            live|mock) echo "Building the dashboard with VITE_DATA_SOURCE=$DATA_SOURCE" ;;
+            *) echo "::error::DATA_SOURCE must be 'live' or 'mock', got '$DATA_SOURCE'"; exit 1 ;;
+          esac
           cfg=$(terraform output -json firebase_web_config)
           {
-            echo "VITE_DATA_SOURCE=live"
+            echo "VITE_DATA_SOURCE=$DATA_SOURCE"
             echo "VITE_FIREBASE_API_KEY=$(jq -r .apiKey <<<"$cfg")"
             echo "VITE_FIREBASE_AUTH_DOMAIN=$(jq -r .authDomain <<<"$cfg")"
             echo "VITE_FIREBASE_PROJECT_ID=$(jq -r .projectId <<<"$cfg")"

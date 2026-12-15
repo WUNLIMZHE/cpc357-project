@@ -147,6 +147,14 @@ Repository secrets:
 | `MQTT_PASSWORD` | no | Same as `mqtt_password` if you set one |
 | `BILLING_ACCOUNT_ID` | no | Same as `billing_account_id` if you set one |
 
+Repository variable (Settings → Secrets and variables → Actions → **Variables**):
+
+| Variable | Default | Value |
+|---|---|---|
+| `DATA_SOURCE` | `live` | `live` = real data from Firestore and the API. `mock` = in-browser demo data with the scenario bar (any login works, nothing touches Firestore or the devices). |
+
+Vite bakes the data source into the build, so after changing it run **Actions → Deploy FloodSense → Run workflow** to redeploy.
+
 CI authenticates keylessly through Workload Identity Federation (the org policy `iam.disableServiceAccountKeyCreation` blocks JSON keys). The workflow impersonates `github-deployer@<project>.iam.gserviceaccount.com`, so the service account must use that name. One-time setup in Cloud Shell:
 
 ```bash
