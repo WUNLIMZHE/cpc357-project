@@ -1366,7 +1366,7 @@ flowchart TD
     R -- yes --> K3["BLOCKAGE alert HIGH urgency"]
     R -- no --> K4["BLOCKAGE alert (medium)"]
     B --> M{"turbidity, pH or TDS exceeds?"}
-    M -- yes --> MS["risk score = turb 40 + pH 20 + TDS 25 + rain 15"]
+    M -- yes --> MS["risk score = turb 50 + rain 25 + TDS 15 + pH 10"]
     MS --> MH{"score ≥ mud_score_high?"}
     MH -- yes --> M1["MUD alert (high)<br/>cmd: alarm=1, barrier=1"]
     F1 & K3 & K4 & M1 --> W["Write alerts/* + live/state to Firestore"]
@@ -1505,7 +1505,7 @@ def evaluate():
         ph = z1.get("ph", 7)
         ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
         tds_hi = z1.get("tds_ppm", 0) > t["tds_ppm"]
-        score = 40 * turb_hi + 20 * ph_bad + 25 * tds_hi + 15 * rain
+        score = 50 * turb_hi + 10 * ph_bad + 15 * tds_hi + 25 * rain
         exceeded = turb_hi or ph_bad or tds_hi
         result.update({"mud_score": score})
         if exceeded and score >= t["mud_score_high"]:

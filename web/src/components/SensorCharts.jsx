@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { floodLevelCm } from '@/lib/levels'
 
 // rows: [{ ts, levelA_cm, levelB_cm, levelC_cm, levelA_pct, levelB_pct, levelC_pct, level_diff_cm,
-//          turbidity_ntu, ph, tds_ppm, turbidity_pct, ph_pct, tds_pct }] — same shape as FastAPI /history.
+//          turbidity_ntu, ph, tds_ppm, turbidity_pct, ph_pct, tds_pct, mud_score, rain }] — same shape as FastAPI /history.
 // Every value, including the % ones, comes from the backend; this file only draws them.
-function Chart({ title, rows, lines, unit, refs = [], domain, longRange }) {
+// Exception: the cm flood lines. The container height is not sent, so it is worked out
+// from the rows' cm and % readings (lib/levels.js); a line is hidden until that is possible.
+function Chart({ title, rows, lines, unit, refs = [], domain, ticks, longRange }) {
   const timeFormat = (ts) =>
     longRange
       ? new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -18,11 +21,11 @@ function Chart({ title, rows, lines, unit, refs = [], domain, longRange }) {
         <LineChart data={rows} margin={{ top: 10, right: 20, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
           <XAxis dataKey="ts" tickFormatter={timeFormat} minTickGap={40} fontSize={12} />
-          <YAxis unit={unit} domain={domain} fontSize={12} width={60} />
+          <YAxis unit={unit} domain={domain} ticks={ticks} fontSize={12} width={60} />
           <Tooltip labelFormatter={(ts) => new Date(ts).toLocaleString()} />
           <Legend />
           {lines.map((l) => (
-            <Line key={l.key} dataKey={l.key} name={l.name} stroke={l.color} dot={false} isAnimationActive={false} connectNulls />
+            <Line key={l.key} type={l.type ?? 'linear'} dataKey={l.key} name={l.name} stroke={l.color} dot={false} isAnimationActive={false} connectNulls />
           ))}
           {refs.map((r) => (
             <ReferenceLine
@@ -48,7 +51,20 @@ const LEVEL_LINES = [
 export default function SensorCharts({ rows = [], thresholds: t, longRange = false }) {
   const [view, setView] = useState('exact')
   const pct = view === 'pct'
-  const common = { rows, longRange }
+  // rain is true/false; the chart needs 1 (raining) / 0 (dry).
+  const data = useMemo(
+    () => rows.map((r) => ({ ...r, rain_on: r.rain === null || r.rain === undefined ? null : Number(r.rain) })),
+    [rows],
+  )
+  const common = { rows: data, longRange }
+  const floodPct = t?.flood_level_pct
+  const floodCm = useMemo(
+    () => ({
+      A: floodLevelCm(rows, 'levelA_cm', 'levelA_pct', floodPct),
+      C: floodLevelCm(rows, 'levelC_cm', 'levelC_pct', floodPct),
+    }),
+    [rows, floodPct],
+  )
 
   return (
     <div className="space-y-2">
@@ -63,6 +79,7 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
         <TabsList>
           <TabsTrigger value="levels">Water levels</TabsTrigger>
           <TabsTrigger value="quality">Water quality</TabsTrigger>
+          <TabsTrigger value="mud">Mud risk</TabsTrigger>
         </TabsList>
 
         <TabsContent value="levels" className="space-y-2">
@@ -81,14 +98,10 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               title="Water level (cm)"
               unit=" cm"
               lines={LEVEL_LINES.map((l) => ({ ...l, key: `${l.key}_cm` }))}
-              refs={
-                t?.flood_cm
-                  ? [
-                      { y: t.flood_cm.A, label: 'A flood level', color: '#dc2626' },
-                      { y: t.flood_cm.C, label: 'C flood level', color: '#16a34a', position: 'insideTopLeft' },
-                    ]
-                  : []
-              }
+              refs={[
+                floodCm.A !== null && { y: floodCm.A, label: 'A flood level', color: '#dc2626' },
+                floodCm.C !== null && { y: floodCm.C, label: 'C flood level', color: '#16a34a', position: 'insideTopLeft' },
+              ].filter(Boolean)}
             />
           )}
           <Chart
@@ -138,6 +151,26 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               />
             </>
           )}
+        </TabsContent>
+
+        {/* The score is already 0–100, so exact and % view show the same charts. */}
+        <TabsContent value="mud" className="space-y-2">
+          <Chart
+            {...common}
+            title="Mud risk score"
+            unit=""
+            domain={[0, 100]}
+            lines={[{ key: 'mud_score', name: 'Risk score', color: '#92400e' }]}
+            refs={t ? [{ y: t.mud_score_high, label: 'alert at' }] : []}
+          />
+          <Chart
+            {...common}
+            title="Rain (1 = raining, 0 = dry)"
+            unit=""
+            domain={[0, 1]}
+            ticks={[0, 1]}
+            lines={[{ key: 'rain_on', name: 'Rain', color: '#2563eb', type: 'stepAfter' }]}
+          />
         </TabsContent>
       </Tabs>
     </div>

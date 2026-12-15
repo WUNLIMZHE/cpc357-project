@@ -20,7 +20,7 @@ const time = (ms) => (ms ? new Date(ms).toLocaleString() : '–')
 
 const CHART_FIELDS = [
   'levelA_cm', 'levelB_cm', 'levelC_cm', 'levelA_pct', 'levelB_pct', 'levelC_pct',
-  'turbidity_ntu', 'ph', 'tds_ppm', 'turbidity_pct', 'ph_pct', 'tds_pct',
+  'turbidity_ntu', 'ph', 'tds_ppm', 'turbidity_pct', 'ph_pct', 'tds_pct', 'mud_score',
 ]
 
 // No-echo (-1) values become gaps in the chart. level_diff_cm is left as-is: it can be negative.

@@ -1,4 +1,5 @@
 import { beforeEach, expect, test } from 'vitest'
+import { fullHeightCm } from '@/lib/levels'
 import { createMockBackend } from './backend'
 import { sampleHistory } from './history'
 import { SCENARIO_DATA } from './scenarios'
@@ -98,9 +99,10 @@ test('every scenario has backend water-quality % of limit', () => {
   }
 })
 
-test('thresholds include the backend flood level in cm per container', async () => {
-  const t = await backend.getThresholds()
-  expect(t.flood_cm).toEqual({ A: expect.any(Number), C: expect.any(Number) })
+test('mock history lets the charts work out the container height for the cm flood line', async () => {
+  const rows = await backend.getHistory(1)
+  expect(fullHeightCm(rows, 'levelA_cm', 'levelA_pct')).toBeCloseTo(15, 0)
+  expect(fullHeightCm(rows, 'levelC_cm', 'levelC_pct')).toBeCloseTo(15, 0)
 })
 
 test('readings and history carry water-quality % of limit', async () => {

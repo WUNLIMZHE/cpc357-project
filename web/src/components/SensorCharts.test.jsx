@@ -20,6 +20,14 @@ test('water levels start in exact values and switch to %', async () => {
   expect(screen.queryByText('Water level (cm)')).not.toBeInTheDocument()
 })
 
+test('mud risk tab shows the score and rain charts', async () => {
+  const user = userEvent.setup()
+  render(<SensorCharts rows={[{ ts: 0, mud_score: 25, rain: true }]} />)
+  await user.click(screen.getByRole('tab', { name: 'Mud risk' }))
+  expect(screen.getByText('Mud risk score')).toBeInTheDocument()
+  expect(screen.getByText('Rain (1 = raining, 0 = dry)')).toBeInTheDocument()
+})
+
 test('water quality switches to % of limit', async () => {
   const user = userEvent.setup()
   render(<SensorCharts rows={[]} />)
