@@ -7,6 +7,8 @@ on:
 env:
   PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
   REGION: us-central1
+  VM_NAME: floodsense-broker   # must match google_compute_instance.broker in infra/main.tf
+  VM_ZONE: us-central1-a       # must match var.zone in infra/variables.tf
   IMAGE: us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/floodsense/api:${{ github.sha }}
   # Optional Terraform inputs (leave the secrets unset to use the defaults)
   TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
@@ -47,8 +49,29 @@ jobs:
       - name: Terraform apply
         working-directory: infra
         run: |
+          # Fingerprint of the VM's startup script (which embeds vm/subscriber.py).
+          # Empty if the VM doesn't exist yet.
+          set -o pipefail   # a failed describe/jq must fail the step, not hash empty output
+          startup_hash() {
+            gcloud compute instances describe "$VM_NAME" --zone "$VM_ZONE" --format=json 2>/dev/null \
+              | jq -r '.metadata.items[]? | select(.key == "startup-script") | .value' \
+              | sha256sum | cut -d' ' -f1
+          }
+          before=""
+          if gcloud compute instances describe "$VM_NAME" --zone "$VM_ZONE" --format='value(name)' >/dev/null 2>&1; then
+            before=$(startup_hash)
+          fi
           terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
           terraform apply -auto-approve -var="api_image=$IMAGE"
+          after=$(startup_hash)
+          # The startup script only runs at boot, so a changed subscriber needs a reset to go live.
+          # Skipped on the first deploy (VM was just created, it already booted with the new script).
+          if [ -n "$before" ] && [ "$before" != "$after" ]; then
+            echo "Startup script changed: resetting $VM_NAME to install the new subscriber"
+            gcloud compute instances reset "$VM_NAME" --zone "$VM_ZONE" --quiet
+          else
+            echo "Startup script unchanged: VM not reset"
+          fi
 
       # Live-mode settings for the PWA, straight from Terraform. None of these are
       # secret (they ship in the browser bundle). Vite reads VITE_* from the environment

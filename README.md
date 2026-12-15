@@ -178,7 +178,9 @@ Run `terraform apply` locally once before the first CI run (the image repository
 
 ## 6. Changing the subscriber
 
-Edit `vm/subscriber.py`, push (or `terraform apply`), then reboot the VM so the startup script installs the new version:
+Edit `vm/subscriber.py` and push. Terraform puts the new version into the VM's startup script, which only runs at boot, so CI resets the VM whenever the startup script changed (about a minute of broker downtime; the Feather and Pi reconnect by themselves).
+
+If you deploy with a local `terraform apply` instead, reset the VM yourself:
 
 ```bash
 gcloud compute instances reset floodsense-broker --zone us-central1-a   # also: terraform output -raw restart_subscriber
