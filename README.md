@@ -143,9 +143,26 @@ Repository secrets:
 | Secret | Required | Value |
 |---|---|---|
 | `GCP_PROJECT_ID` | yes | `floodsense-groupl` |
-| `GCP_SA_KEY` | yes | JSON key of the deployer service account |
+| `GCP_WIF_PROVIDER` | yes | Workload Identity provider, `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/providers/github` |
 | `MQTT_PASSWORD` | no | Same as `mqtt_password` if you set one |
 | `BILLING_ACCOUNT_ID` | no | Same as `billing_account_id` if you set one |
+
+CI authenticates keylessly through Workload Identity Federation (the org policy `iam.disableServiceAccountKeyCreation` blocks JSON keys). The workflow impersonates `github-deployer@<project>.iam.gserviceaccount.com`, so the service account must use that name. One-time setup in Cloud Shell:
+
+```bash
+PROJECT=<project>; REPO=<owner>/<repo>
+NUM=$(gcloud projects describe $PROJECT --format='value(projectNumber)')
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com
+gcloud iam workload-identity-pools create github --location=global --display-name="GitHub Actions"
+gcloud iam workload-identity-pools providers create-oidc github --location=global \
+  --workload-identity-pool=github --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --attribute-condition="assertion.repository=='$REPO'"
+gcloud iam service-accounts add-iam-policy-binding github-deployer@$PROJECT.iam.gserviceaccount.com \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$NUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+echo "projects/$NUM/locations/global/workloadIdentityPools/github/providers/github"   # -> GCP_WIF_PROVIDER
+```
 
 The deployer service account needs: **Editor, Project IAM Admin, Cloud Run Admin, Service Account User, Firebase Admin, Storage Admin**. The guide's §12.6 list is missing *Project IAM Admin*; without it Terraform can't grant roles. If you use the budget alert, it also needs *Billing Account Costs Manager* on the billing account.
 

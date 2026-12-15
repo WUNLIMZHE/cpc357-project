@@ -16,12 +16,20 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets GitHub mint the OIDC token for Workload Identity Federation
     steps:
       - uses: actions/checkout@v4
 
+      # Keyless auth: the org policy blocks service-account JSON keys
+      # (iam.disableServiceAccountKeyCreation). The auth action writes a
+      # short-lived credentials file and exports GOOGLE_APPLICATION_CREDENTIALS,
+      # which gcloud, Terraform and firebase-tools all pick up.
       - uses: google-github-actions/auth@v2
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: github-deployer@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v2
 
       # 1) Build + push the FastAPI image
@@ -67,6 +75,4 @@ jobs:
       - name: Firebase deploy (hosting)
         run: |
           npm install -g firebase-tools
-          echo '${{ secrets.GCP_SA_KEY }}' > "$RUNNER_TEMP/sa.json"
-          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" \
-            firebase deploy --only hosting --project "$PROJECT_ID" --non-interactive
+          firebase deploy --only hosting --project "$PROJECT_ID" --non-interactive
