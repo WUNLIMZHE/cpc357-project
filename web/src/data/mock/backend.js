@@ -92,8 +92,7 @@ export function createMockBackend({ now = Date.now, random = Math.random } = {})
       return [...alerts].reverse()
     },
     async getThresholds() {
-      // flood_cm: the flood level in cm for containers A and C, sent by the backend (typed in for 70 %).
-      return { ...thresholds, flood_cm: { A: 10.5, C: 10.5 } }
+      return { ...thresholds }
     },
     async saveThresholds(t) {
       thresholds = { ...t }

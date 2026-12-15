@@ -119,7 +119,7 @@ def history_row(r: dict) -> dict:
         "level_diff_cm": ev.get("level_diff_cm"),
         "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"), "tds_ppm": z1.get("tds_ppm"),
         "turbidity_pct": q.get("turbidity"), "ph_pct": q.get("ph"), "tds_pct": q.get("tds"),
-        "rain": z1.get("rain"),
+        "rain": z1.get("rain"), "mud_score": ev.get("mud_score"),
     }
 
 @app.get("/history")

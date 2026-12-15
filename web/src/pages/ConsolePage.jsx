@@ -37,6 +37,8 @@ function toRow({ ts, zone1, zone2, eval: ev }) {
     turbidity_pct: chartValue(ev?.quality_pct?.turbidity),
     ph_pct: chartValue(ev?.quality_pct?.ph),
     tds_pct: chartValue(ev?.quality_pct?.tds),
+    mud_score: chartValue(ev?.mud_score),
+    rain: zone1?.rain ?? null,
   }
 }
 
@@ -59,7 +61,7 @@ export default function ConsolePage() {
 
   return (
     <div className="space-y-4">
-      <RiskCards live={live} alerts={alerts} />
+      <RiskCards live={live} alerts={alerts} thresholds={thresholds} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">

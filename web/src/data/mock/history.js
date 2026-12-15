@@ -35,6 +35,7 @@ export function toHistoryRow(ts, zone1, zone2, ev) {
     ph: zone1?.ph ?? null,
     tds_ppm: zone1?.tds_ppm ?? null,
     rain: zone1?.rain ?? null,
+    mud_score: ev?.mud_score ?? null,
   }
 }
 
