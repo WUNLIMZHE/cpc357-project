@@ -99,6 +99,22 @@ def clear_control(user=Depends(require_user)):
     db.collection("control").document("override").delete()
     return {"ok": True}
 
+def history_row(r: dict) -> dict:
+    """One readings doc -> the flat row the History charts use (same shape as
+    toRow() in web/src/pages/ConsolePage.jsx). eval holds the subscriber's
+    computed values; -1 (no echo) is passed through and becomes a chart gap."""
+    z1, z2, ev = r.get("zone1") or {}, r.get("zone2") or {}, r.get("eval") or {}
+    q = ev.get("quality_pct") or {}
+    return {
+        "ts": r["ts"].isoformat(),
+        "levelA_cm": z1.get("levelA_cm"), "levelB_cm": z2.get("levelB_cm"), "levelC_cm": z1.get("levelC_cm"),
+        "levelA_pct": z1.get("levelA_pct"), "levelB_pct": z2.get("levelB_pct"), "levelC_pct": z1.get("levelC_pct"),
+        "level_diff_cm": ev.get("level_diff_cm"),
+        "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"), "tds_ppm": z1.get("tds_ppm"),
+        "turbidity_pct": q.get("turbidity"), "ph_pct": q.get("ph"), "tds_pct": q.get("tds"),
+        "rain": z1.get("rain"),
+    }
+
 @app.get("/history")
 def history(hours: int = 24, limit: int = 500, user=Depends(require_user)):
     since = datetime.now(timezone.utc) - timedelta(hours=min(hours, 24 * 30))
@@ -107,11 +123,7 @@ def history(hours: int = 24, limit: int = 500, user=Depends(require_user)):
     out = []
     for d in q.stream():
         r = d.to_dict()
-        z1, z2 = r.get("zone1", {}), r.get("zone2", {})
-        out.append({"ts": r["ts"].isoformat(), "levelA_cm": z1.get("levelA_cm"),
-                    "levelB_cm": z2.get("levelB_cm"), "levelC_cm": z1.get("levelC_cm"),
-                    "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"),
-                    "tds_ppm": z1.get("tds_ppm"), "rain": z1.get("rain")})
+        out.append(history_row(r))
     return out
 
 @app.get("/alerts/history")

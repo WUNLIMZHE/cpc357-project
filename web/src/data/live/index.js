@@ -54,7 +54,8 @@ export function subscribeRecentReadings(n, cb) {
   return onSnapshot(q, (snap) => {
     const rows = snap.docs.map((d) => {
       const r = d.data()
-      return { ts: toMs(r.ts), zone1: r.zone1, zone2: r.zone2 }
+      // eval carries the subscriber's computed values (A − B difference, quality %)
+      return { ts: toMs(r.ts), zone1: r.zone1, zone2: r.zone2, eval: r.eval }
     })
     cb(rows.reverse())
   })
