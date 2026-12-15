@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell, BellOff, BellRing, DoorClosed, DoorOpen, RotateCcw, Volume2, VolumeX } from 'lucide-react'
+import { Bell, BellOff, BellRing, DoorClosed, DoorOpen, RotateCcw, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -53,8 +53,8 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
 
   function request(values) {
     const command = holdMin === 'forever' ? { ...values, forever: true } : { ...values, hold_min: Number(holdMin) }
-    // Opening the road or muting during a flood/mud alert needs a second click.
-    if (danger && (values.barrier === 0 || values.mute === 1)) setPending(command)
+    // Stopping the alarm or opening the road during a flood/mud alert needs a second click.
+    if (danger && (values.alarm === 0 || values.barrier === 0)) setPending(command)
     else send(command)
   }
 
@@ -121,8 +121,6 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
         <div className="grid grid-cols-2 gap-2">
           <Button variant="destructive" disabled={disabled} onClick={() => request({ alarm: 1 })}><BellRing /> Sound alarm</Button>
           <Button variant="outline" disabled={disabled} onClick={() => request({ alarm: 0 })}><BellOff /> Stop alarm</Button>
-          <Button variant="outline" disabled={disabled} onClick={() => request({ mute: 1 })}><VolumeX /> Mute</Button>
-          <Button variant="outline" disabled={disabled} onClick={() => request({ mute: 0 })}><Volume2 /> Unmute</Button>
           <Button variant="destructive" disabled={disabled} onClick={() => request({ barrier: 1 })}><DoorClosed /> Close road</Button>
           <Button variant="outline" disabled={disabled} onClick={() => request({ barrier: 0 })}><DoorOpen /> Open road</Button>
           <Button variant="secondary" className="col-span-2" disabled={disabled} onClick={() => send({ test: true })}>
@@ -138,7 +136,7 @@ export default function ControlPanel({ cmd, override, alerts = [], canAct }) {
           <AlertDialogHeader>
             <AlertDialogTitle>A flood or mud alert is active</AlertDialogTitle>
             <AlertDialogDescription>
-              {pending?.barrier === 0 ? 'Opening the road' : 'Muting the alarm'} now overrides the automatic safety
+              {pending?.barrier === 0 ? 'Opening the road' : 'Stopping the alarm'} now overrides the automatic safety
               response {pending?.forever ? 'until you return to automatic' : `for ${pending?.hold_min} minutes`}. Continue?
             </AlertDialogDescription>
           </AlertDialogHeader>
