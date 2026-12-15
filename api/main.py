@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from firebase_admin import auth as fb_auth
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 PROJECT_ID = os.environ["PROJECT_ID"]
 firebase_admin.initialize_app(options={"projectId": PROJECT_ID})
@@ -41,6 +41,12 @@ class Thresholds(BaseModel):
     ph_max: float = Field(8.5, ge=0, le=14)
     tds_ppm: float = Field(500, ge=0)
     mud_score_high: float = Field(60, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def ph_range(self):
+        if self.ph_min >= self.ph_max:
+            raise ValueError("ph_min must be lower than ph_max")
+        return self
 
 @app.get("/health")
 def health():

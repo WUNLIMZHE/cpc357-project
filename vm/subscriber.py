@@ -45,9 +45,15 @@ def now():
 
 # ---------------- Firestore listeners ----------------
 def on_thresholds(doc_snapshot, changes, read_time):
+    # config/thresholds is written by the dashboard (FastAPI PUT /thresholds). Take only the
+    # known threshold keys (the doc also holds updated_by / updated_at); missing keys keep
+    # their DEFAULT_THRESHOLDS value. Applied from the next telemetry reading.
     for doc in doc_snapshot:
+        data = doc.to_dict() or {}
+        new = {k: float(data[k]) for k in DEFAULT_THRESHOLDS
+               if isinstance(data.get(k), (int, float))}
         with lock:
-            thresholds.update(doc.to_dict() or {})
+            thresholds.update(new)
         print("Thresholds updated:", thresholds)
 
 def on_cancelled(col_snapshot, changes, read_time):
