@@ -93,11 +93,13 @@ The Pi runs as user `floodsense`, so everything lives in `/home/floodsense/flood
 **1. Get the code onto the Pi** (Connect shell):
 
 ```bash
-sudo apt install -y python3-picamera2 python3-opencv python3-paho-mqtt python3-gpiozero python3-lgpio
+sudo apt install -y python3-picamera2 python3-opencv python3-paho-mqtt python3-gpiozero python3-lgpio python3-pil
 mkdir -p ~/floodsense && cd ~/floodsense
-# either clone the repo and copy raspberry-pi/* here, or paste each file with:  nano zone2_node.py
+# clone the repo and copy raspberry-pi/* here, plus the blockage model and its wrapper:
+#   ml/blockage_predict.py  ml/blockage_mobilenet.tflite
+# (small text files can also be pasted with:  nano zone2_node.py)
 python3 -m venv --system-site-packages venv      # sees the apt packages above
-./venv/bin/pip install google-genai               # Gemini SDK
+./venv/bin/pip install google-genai ai-edge-litert   # Gemini SDK + TFLite runtime for the model
 ```
 
 **2. Settings and key** (on your laptop / Cloud Shell first):
@@ -119,7 +121,7 @@ chmod 600 ~/floodsense/pi.env ~/floodsense/floodsense-pi-key.json
 
 ```bash
 cd ~/floodsense
-./venv/bin/python zone2_node.py --calibrate   # Container A UNBLOCKED; check reference_roi_preview.jpg, tune ROI in pi.env
+./venv/bin/python zone2_node.py --calibrate   # check roi_preview.jpg (the Gemini crop), tune ROI in pi.env
 ./venv/bin/python zone2_node.py --once        # one reading, no MQTT
 sudo cp floodsense-pi.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now floodsense-pi

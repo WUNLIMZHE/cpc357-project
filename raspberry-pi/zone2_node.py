@@ -11,23 +11,24 @@ Publishes (same topics/fields the VM subscriber and the dashboard already use):
   floodsense/zone2/snapshot   every 30 s  {"image_b64", "blocked", "score"}
   floodsense/zone2/status     online / offline (retained, LWT)
 Listens:
-  floodsense/zone2/cmd        {"capture":1} -> send a snapshot now, {"recalibrate":1} -> new reference image
+  floodsense/zone2/cmd        {"capture":1} -> send a snapshot now
 
-Blockage detection (local, explainable, no model file needed):
-  1. --calibrate saves reference.jpg with Container A UNBLOCKED.
-  2. Each cycle: crop the ROI around A's outlet, grey + blur, absdiff with the reference.
-  3. image_score = fraction of ROI pixels that changed by > PIXEL_DIFF grey levels.
-  4. score > BLOCK_SCORE for CONSECUTIVE frames  -> locally "blocked".
-  5. If Gemini is configured, it checks the crop when the local result is "blocked" or
-     borderline. Gemini "clear" overrules a local "blocked" (e.g. a hand or shadow), Gemini
-     "blocked" confirms it. If Gemini fails or isn't configured, the local result is used.
+Blockage detection:
+  1. Each cycle the whole camera frame goes to the MobileNetV2 model (blockage_mobilenet.tflite,
+     run by blockage_predict.py; both sit next to this script).
+  2. image_score = the model's probability that the drain is blocked (0..1).
+  3. score >= BLOCK_PROB for CONSECUTIVE frames  -> locally "blocked".
+  4. If Gemini is configured, it checks the outlet crop (ROI) when the local result is "blocked"
+     or borderline (score >= BORDERLINE_PROB). Gemini "clear" overrules a local "blocked"
+     (e.g. a hand or shadow), Gemini "blocked" confirms it. If Gemini fails or isn't
+     configured, the local result is used.
 
 Configuration comes from environment variables, normally the file pi.env next to this
 script (systemd loads it with EnvironmentFile=, and this script also reads it when run by hand).
 See pi.env.example.
 
 Usage:
-  python3 zone2_node.py --calibrate   # Container A unblocked, camera fixed in place
+  python3 zone2_node.py --calibrate   # save roi_preview.jpg to check the Gemini crop (ROI)
   python3 zone2_node.py --once        # one reading printed, no MQTT (bench test)
   python3 zone2_node.py               # run (what the systemd service does)
   python3 zone2_node.py --no-ai       # run without Gemini
@@ -38,8 +39,12 @@ import cv2
 import paho.mqtt.client as mqtt
 from gpiozero import DigitalInputDevice, DigitalOutputDevice
 from picamera2 import Picamera2
+from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# blockage_predict.py sits next to this script on the Pi, or in ../ml in the repo
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "ml")]
+from blockage_predict import BlockageModel  # noqa: E402
 
 
 # ---------------- Configuration ----------------
@@ -76,11 +81,11 @@ MAX_LEVEL_B_CM = float(env("MAX_LEVEL_B_CM", "15.0"))          # water depth tha
 TELEMETRY_EVERY_S = 5
 SNAPSHOT_EVERY_S = 30
 
-REF_PATH = os.path.join(HERE, "reference.jpg")
-ROI = tuple(int(v) for v in env("ROI", "200,180,240,200").split(","))  # x,y,w,h in the 640x480 frame
-PIXEL_DIFF = 35            # grey-level change to count a pixel as "changed"
-BLOCK_SCORE = float(env("BLOCK_SCORE", "0.12"))  # fraction of ROI changed => blocked
-BORDERLINE = 0.6           # score above BORDERLINE * BLOCK_SCORE = "unsure" -> ask Gemini
+ROI = tuple(int(v) for v in env("ROI", "200,180,240,200").split(","))  # x,y,w,h in the 640x480 frame (Gemini crop)
+
+MODEL_PATH = env("BLOCKAGE_MODEL", os.path.join(HERE, "blockage_mobilenet.tflite"))
+BLOCK_PROB = float(env("BLOCK_PROB", "0.5"))            # model probability => blocked
+BORDERLINE_PROB = float(env("BORDERLINE_PROB", "0.3"))  # at or above => "unsure" -> ask Gemini
 CONSECUTIVE = 2
 
 GEMINI_MODEL = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -159,21 +164,14 @@ def capture():
     return picam2.capture_array()       # "RGB888" in picamera2 = BGR order, OpenCV-ready
 
 
-def roi_gray(frame):
-    x, y, w, h = ROI
-    g = cv2.cvtColor(frame[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
-    return cv2.GaussianBlur(g, (7, 7), 0)
-
-
 def calibrate():
+    """Save a frame with the ROI drawn on it, to check the crop that Gemini gets."""
     frame = capture()
-    cv2.imwrite(REF_PATH, frame)
     x, y, w, h = ROI
-    preview = frame.copy()
-    cv2.rectangle(preview, (x, y), (x + w, y + h), (0, 0, 255), 2)
-    preview_path = os.path.join(HERE, "reference_roi_preview.jpg")
-    cv2.imwrite(preview_path, preview)
-    print(f"Saved {REF_PATH}\nCheck {preview_path}: the red box must cover Container A's outlet.\n"
+    cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 0, 255), 2)
+    preview_path = os.path.join(HERE, "roi_preview.jpg")
+    cv2.imwrite(preview_path, frame)
+    print(f"Check {preview_path}: the red box must cover Container A's outlet.\n"
           f"If not, set ROI=x,y,w,h in pi.env and run --calibrate again.")
 
 
@@ -241,7 +239,7 @@ class GeminiChecker:
 
 # ---------------- MQTT ----------------
 flags_lock = threading.Lock()
-cmd_flags = {"capture": False, "recalibrate": False}
+cmd_flags = {"capture": False}
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -261,7 +259,6 @@ def on_message(client, userdata, msg):
         return
     with flags_lock:
         cmd_flags["capture"] |= bool(cmd.get("capture"))
-        cmd_flags["recalibrate"] |= bool(cmd.get("recalibrate"))
 
 
 def make_client():
@@ -283,22 +280,26 @@ def make_client():
 class BlockageDetector:
     def __init__(self, gemini):
         self.gemini = gemini
-        self.ref = self.load_ref()
+        self.model = self.load_model()
         self.hits = 0
         self.ai = None                  # last Gemini verdict for the current event
 
     @staticmethod
-    def load_ref():
-        img = cv2.imread(REF_PATH)
-        if img is None:
-            sys.exit("No reference.jpg - run `python3 zone2_node.py --calibrate` first (Container A unblocked).")
-        return roi_gray(img)
+    def load_model():
+        if not os.path.exists(MODEL_PATH):
+            sys.exit(f"No model at {MODEL_PATH} - copy ml/blockage_mobilenet.tflite next to this script "
+                     f"(or set BLOCKAGE_MODEL in pi.env).")
+        try:
+            return BlockageModel(MODEL_PATH)
+        except ImportError:
+            sys.exit("ai-edge-litert is missing - run: ./venv/bin/pip install ai-edge-litert")
 
     def update(self, frame):
-        score = float((cv2.absdiff(roi_gray(frame), self.ref) > PIXEL_DIFF).mean())
-        self.hits = self.hits + 1 if score > BLOCK_SCORE else 0
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)        # camera gives BGR, the model was trained on RGB
+        _, score = self.model.predict_image(Image.fromarray(rgb))   # probability of "blocked"
+        self.hits = self.hits + 1 if score >= BLOCK_PROB else 0
         local = self.hits >= CONSECUTIVE
-        unsure = not local and score > BORDERLINE * BLOCK_SCORE
+        unsure = not local and score >= BORDERLINE_PROB
 
         if local or unsure:
             verdict = self.gemini.check(frame)      # rate-limited, None = no new answer
@@ -317,7 +318,7 @@ class BlockageDetector:
 
 def main():
     ap = argparse.ArgumentParser(description="FloodSense Zone 2 node")
-    ap.add_argument("--calibrate", action="store_true", help="save reference image (Container A unblocked)")
+    ap.add_argument("--calibrate", action="store_true", help="save roi_preview.jpg to check the Gemini crop")
     ap.add_argument("--once", action="store_true", help="print one reading, no MQTT")
     ap.add_argument("--no-ai", action="store_true", help="never call Gemini")
     args = ap.parse_args()
@@ -349,12 +350,7 @@ def main():
         while True:
             t0 = time.time()
             with flags_lock:
-                recal, force_snap = cmd_flags["recalibrate"], cmd_flags["capture"]
-                cmd_flags["recalibrate"] = cmd_flags["capture"] = False
-            if recal:
-                calibrate()
-                detector.ref = detector.load_ref()
-                detector.hits, detector.ai = 0, None
+                force_snap, cmd_flags["capture"] = cmd_flags["capture"], False
 
             frame = capture()
             img = detector.update(frame)
