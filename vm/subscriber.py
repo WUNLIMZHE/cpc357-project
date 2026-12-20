@@ -99,6 +99,23 @@ def close_alert(a_type):
             {"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP})
         print(f"ALERT RESOLVED {a_type}")
 
+def restore_alerts():
+    """Pick up alerts left open by the previous run (the VM restarts on every deploy).
+    Without this, a restart forgets them: they stay 'active' forever and a duplicate is
+    opened. Keep the newest per type; resolve older duplicates from past restarts."""
+    docs = db.collection("alerts").where(filter=FieldFilter("status", "==", "active")).get()
+    newest_first = sorted(docs, key=lambda d: (d.to_dict() or {}).get("created_at") or now(),
+                          reverse=True)
+    for doc in newest_first:
+        a_type = (doc.to_dict() or {}).get("type")
+        if a_type and a_type not in active:
+            active[a_type] = doc.id
+            print(f"Restored active alert {a_type} ({doc.id})")
+        else:
+            doc.reference.update({"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP,
+                                  "resolved_reason": "duplicate after restart"})
+            print(f"Resolved duplicate alert {a_type} ({doc.id})")
+
 def active_override():
     """The manual override while it is still running, else None.
     until=None is a 'forever' override that runs until the doc is deleted."""
@@ -320,6 +337,11 @@ def handle_message(message):
     if t - last_hist >= HISTORY_EVERY_S:
         hist = {**doc, "ts": now()}
         hist.pop("updated_at")
+        # A zone that has gone quiet still has its last message in state[]; storing it again
+        # every 30 s would fill the history with frozen copies. Store {} (= no data) instead.
+        for z in ZONES:
+            if t - seen[z] >= STALE_S:
+                hist[z] = {}
         db.collection("readings").add(hist)
         last_hist = t
         print("Data ingested into Firestore")
@@ -331,6 +353,8 @@ if MQTT_PASSWORD:                      # only when Terraform's mqtt_password is 
 client.on_connect = on_connect
 client.on_message = on_message
 client.connect(mqtt_broker_address, 1883, 60)
+
+restore_alerts()     # before any telemetry is evaluated
 
 # Firestore live listeners (registered after the MQTT client exists, since they publish commands)
 db.collection("config").document("thresholds").on_snapshot(on_thresholds)
