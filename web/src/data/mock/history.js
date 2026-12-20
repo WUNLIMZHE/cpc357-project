@@ -18,8 +18,40 @@ export function jitterEval(ev, random = Math.random) {
   return ev && { ...ev, quality_pct: jitterObject(ev.quality_pct, random) }
 }
 
+const SMOOTHED = {
+  zone1: ['levelA_cm', 'levelC_cm', 'levelA_pct', 'levelC_pct', 'turbidity_ntu', 'ph', 'tds_ppm'],
+  zone2: ['levelB_cm', 'levelB_pct'],
+}
+
+// Stand-in for smooth_readings() in vm/subscriber.py: EMA, adds <field>_s next to each raw
+// field. -1 / missing values are passed through and do not move the average.
+function smoothZone(prev, zone, fields, alpha) {
+  if (!zone) return zone
+  const out = { ...zone }
+  for (const f of fields) {
+    if (!(f in zone)) continue
+    const v = zone[f]
+    if (typeof v !== 'number' || v < 0) {
+      out[`${f}_s`] = v
+      continue
+    }
+    prev[f] = prev[f] === undefined ? v : alpha * v + (1 - alpha) * prev[f]
+    out[`${f}_s`] = Math.round(prev[f] * 100) / 100
+  }
+  return out
+}
+
+// Returns smooth(zone1, zone2) -> [zone1, zone2] with _s fields; keeps its own running EMA.
+export function createSmoother(alpha = 0.2) {
+  const prev1 = {}
+  const prev2 = {}
+  return (zone1, zone2) => [smoothZone(prev1, zone1, SMOOTHED.zone1, alpha), smoothZone(prev2, zone2, SMOOTHED.zone2, alpha)]
+}
+
 export function toHistoryRow(ts, zone1, zone2, ev) {
+  const smoothedKeys = [...SMOOTHED.zone1.map((k) => [k, zone1]), ...SMOOTHED.zone2.map((k) => [k, zone2])]
   return {
+    ...Object.fromEntries(smoothedKeys.map(([k, zone]) => [`${k}_s`, zone?.[`${k}_s`] ?? null])),
     ts: new Date(ts).toISOString(),
     levelA_cm: zone1?.levelA_cm ?? null,
     levelB_cm: zone2?.levelB_cm ?? null,
@@ -43,9 +75,11 @@ export function sampleHistory(nowMs, days = 7, stepMin = 2, random = Math.random
   const { zone1, zone2, eval: ev } = SCENARIO_DATA.normal
   const count = (days * 24 * 60) / stepMin
   const rows = []
+  const smooth = createSmoother()
   for (let i = count; i > 0; i--) {
     const ts = nowMs - i * stepMin * 60000
-    rows.push(toHistoryRow(ts, jitterObject(zone1, random), jitterObject(zone2, random), jitterEval(ev, random)))
+    const [z1, z2] = smooth(jitterObject(zone1, random), jitterObject(zone2, random))
+    rows.push(toHistoryRow(ts, z1, z2, jitterEval(ev, random)))
   }
   return rows
 }

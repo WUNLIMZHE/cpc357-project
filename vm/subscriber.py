@@ -21,6 +21,13 @@ mqtt_topic = "floodsense/+/+"        # telemetry, snapshot, status of all zones
 LIVE_WRITE_EVERY_S = 5
 HISTORY_EVERY_S = 30
 STALE_S = 30                          # ignore a zone's data older than this
+# EMA smoothing: each numeric sensor field gets a smoothed copy "<field>_s" next to the raw
+# value. Alerts and the mud score use the smoothed values; the raw ones are kept for charts.
+SMOOTH_ALPHA = float(os.environ.get("SMOOTH_ALPHA", "0.2"))   # weight of the newest reading
+SMOOTH_FIELDS = {
+    "zone1": ["levelA_cm", "levelA_pct", "levelC_cm", "levelC_pct", "turbidity_ntu", "ph", "tds_ppm"],
+    "zone2": ["levelB_cm", "levelB_pct"],
+}
 
 DEFAULT_THRESHOLDS = {
     "flood_level_pct": 70, "blockage_diff_cm": 5,
@@ -159,10 +166,39 @@ def reading(z, key, lo, hi):
         return None
     return float(v)
 
+# ---------------- Smoothing (EMA) ----------------
+previous_ema = {"zone1": {}, "zone2": {}}   # last EMA per zone and field
+
+def smooth_readings(zone, record, alpha=SMOOTH_ALPHA):
+    # Apply EMA smoothing and add a "<field>_s" copy next to each raw numeric field.
+    # MQTT delivers one reading at a time, so the previous EMA is kept per zone/field.
+    prev = previous_ema[zone]
+    for field in SMOOTH_FIELDS[zone]:
+        if field not in record:
+            continue
+        # Get the original reading; -1 (no echo) or an impossible value is passed
+        # through as-is and does not move the EMA
+        value = reading(record, field, *VALID_RANGE.get(field, (0, math.inf)))
+        if value is None:
+            record[f"{field}_s"] = record[field]
+            continue
+
+        # Exponential Moving Average
+        if field not in prev:
+            prev[field] = value
+        else:
+            prev[field] = alpha * value + (1 - alpha) * prev[field]
+
+        record[f"{field}_s"] = round(prev[field], 2)
+    return record
+
 def evaluate():
     t = thresholds
     z1 = state["zone1"] if time.time() - seen["zone1"] < STALE_S else {}
     z2 = state["zone2"] if time.time() - seen["zone2"] < STALE_S else {}
+    # Alerts and scores use the smoothed values (<field>_s) in place of the raw ones
+    z1 = {**z1, **{k[:-2]: v for k, v in z1.items() if k.endswith("_s")}}
+    z2 = {**z2, **{k[:-2]: v for k, v in z2.items() if k.endswith("_s")}}
     rain = bool(z1.get("rain"))
     result = {}
 
@@ -302,6 +338,9 @@ def handle_message(message):
     print(f"Received message: {zone} {payload}")
     data = drop_bad_fields(data)
     with lock:
+        if time.time() - seen[zone] >= STALE_S:
+            previous_ema[zone].clear()           # zone was offline: start the EMA afresh
+        data = smooth_readings(zone, data)
         state[zone] = data
         seen[zone] = time.time()
         result = evaluate()
