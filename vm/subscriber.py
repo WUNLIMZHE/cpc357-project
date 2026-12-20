@@ -38,7 +38,8 @@ thresholds = dict(DEFAULT_THRESHOLDS)
 state = {"zone1": {}, "zone2": {}, "status": {}}
 seen = {"zone1": 0.0, "zone2": 0.0}
 active = {}          # alert type -> Firestore doc id
-suppressed = set()   # alert types cancelled by admin (until condition clears)
+suppressed = {}      # alert type -> id of the alert an admin cancelled (silenced until the
+                     # condition clears; then the doc gets cleared_at, see close_alert)
 last_cmd = None
 override = None      # control/override doc from FastAPI /control: {"values", "until", "by"}; until=None = forever
 cmd_lock = threading.Lock()
@@ -68,7 +69,7 @@ def on_cancelled(col_snapshot, changes, read_time):
             if active.get(data.get("type")) == doc.id:
                 print(f"Alert {data['type']} cancelled by admin")
                 active.pop(data["type"], None)
-                suppressed.add(data["type"])
+                suppressed[data["type"]] = doc.id
     publish_commands()
 
 def on_override(doc_snapshot, changes, read_time):
@@ -92,7 +93,11 @@ def open_alert(a_type, severity, details):
     print(f"ALERT OPEN {a_type} ({severity}): {details}")
 
 def close_alert(a_type):
-    suppressed.discard(a_type)               # condition cleared -> allow future alerts
+    cancelled_id = suppressed.pop(a_type, None)   # condition cleared -> allow future alerts
+    if cancelled_id:
+        # Record it, so a restart knows this cancellation is over (see restore_alerts)
+        db.collection("alerts").document(cancelled_id).update(
+            {"cleared_at": firestore.SERVER_TIMESTAMP})
     doc_id = active.pop(a_type, None)
     if doc_id:
         db.collection("alerts").document(doc_id).update(
@@ -116,6 +121,16 @@ def restore_alerts():
                                   "resolved_reason": "duplicate after restart"})
             print(f"Resolved duplicate alert {a_type} ({doc.id})")
 
+    # Alerts an admin cancelled whose condition hasn't cleared yet (no cleared_at): keep
+    # them silenced, or the restart would open a new alert and sound the alarm again.
+    cancelled = db.collection("alerts").where(filter=FieldFilter("status", "==", "cancelled")).get()
+    for doc in cancelled:
+        data = doc.to_dict() or {}
+        a_type = data.get("type")
+        if a_type and "cleared_at" not in data and a_type not in active:
+            suppressed[a_type] = doc.id
+            print(f"Restored cancelled alert {a_type} ({doc.id}): stays silenced until it clears")
+
 def active_override():
     """The manual override while it is still running, else None.
     until=None is a 'forever' override that runs until the doc is deleted."""
@@ -137,7 +152,7 @@ def publish_commands():
     with lock:
         danger = ("FLOOD" in active) or ("MUD" in active)
         reason = ",".join(sorted(t for t in active if t in ("FLOOD", "MUD"))) or "NONE"
-        muted = bool(suppressed & {"FLOOD", "MUD"}) and not danger
+        muted = bool(suppressed.keys() & {"FLOOD", "MUD"}) and not danger
         cmd = {"alarm": int(danger), "barrier": int(danger), "mute": int(muted), "reason": reason}
         manual = active_override()
         if manual:

@@ -24,7 +24,7 @@ Raspberry Pi (zone2) ─────────┼─► Mosquitto ─► Paho 
 | Artifact Registry `floodsense` + Cloud Run `floodsense-api` | `infra/main.tf` | Old images auto-deleted (free 0.5 GB) |
 | Firebase project, web app, Hosting site, **Auth** (email/password, public sign-up off), **Firestore rules** | `infra/firebase.tf` | Rules come from `firestore.rules` |
 | **Vertex AI** access for the Raspberry Pi (Gemini second opinion) | `infra/ai.tf` | Service account `floodsense-pi`, role *Vertex AI User* only |
-| **Firebase Cloud Messaging** | `infra/main.tf` | API on + broker VM allowed to send pushes |
+| **Firebase Cloud Messaging** | `infra/main.tf` | API on only; sending pushes is not implemented yet (§4) |
 | Budget alert (optional) | `infra/main.tf` | Set `billing_account_id` |
 | Remote state in Cloud Storage | `infra/backend.tf` | Shared by your laptop and GitHub Actions |
 
@@ -133,10 +133,11 @@ journalctl -u floodsense-pi -f
 
 ## 4. Push notifications (FCM)
 
-Terraform turns FCM on and lets the broker VM send messages (`firebase-admin` is installed in its venv). Two things remain:
+Not implemented yet. Terraform only turns the FCM API on (`firebase-admin` is installed in the VM's venv). The broker VM deliberately has **no** permission to send pushes until the code exists (least privilege). To add push notifications:
 
-1. **Web push key:** Firebase console → Project settings → Cloud Messaging → Web Push certificates → **Generate key pair**. The PWA needs it to subscribe users. This can't be done with Terraform.
-2. **Code (not deployment):** the PWA registers each device's token through FastAPI, and the subscriber sends a push in `open_alert()`.
+1. **Permission:** add `roles/firebasecloudmessaging.admin` back to `broker_roles` in `infra/main.tf`.
+2. **Web push key:** Firebase console → Project settings → Cloud Messaging → Web Push certificates → **Generate key pair**. The PWA needs it to subscribe users. This can't be done with Terraform.
+3. **Code:** the PWA registers each device's token through FastAPI, and the subscriber sends a push in `open_alert()`.
 
 ## 5. GitHub Actions (CI/CD)
 

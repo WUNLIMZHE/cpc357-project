@@ -122,19 +122,30 @@ def history_row(r: dict) -> dict:
         "rain": z1.get("rain"), "mud_score": ev.get("mud_score"),
     }
 
+MAX_HISTORY_HOURS = 24 * 7   # longest range on the History page; one reading per 30 s
+                             # = ~20k docs for 7 days, so this also bounds Firestore reads
+
+def thin(rows: list, n: int) -> list:
+    """At most n rows spread evenly over the whole list, always keeping the first and last."""
+    if len(rows) <= n:
+        return rows
+    if n == 1:
+        return rows[-1:]
+    return [rows[round(i * (len(rows) - 1) / (n - 1))] for i in range(n)]
+
 @app.get("/history")
 def history(hours: int = 24, limit: int = 500, user=Depends(require_user)):
-    since = datetime.now(timezone.utc) - timedelta(hours=min(hours, 24 * 30))
-    q = (db.collection("readings").where(filter=FieldFilter("ts", ">=", since))
-         .order_by("ts").limit(min(limit, 2000)))
-    out = []
-    for d in q.stream():
-        r = d.to_dict()
-        out.append(history_row(r))
-    return out
+    # The whole range is read and then thinned. Taking only the first `limit` rows would
+    # cut the chart short: 24 h is ~2,880 readings, so a 2,000-row cut dropped the newest 7 h.
+    hours = max(1, min(hours, MAX_HISTORY_HOURS))
+    limit = max(1, min(limit, 2000))
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    q = db.collection("readings").where(filter=FieldFilter("ts", ">=", since)).order_by("ts")
+    return thin([history_row(d.to_dict()) for d in q.stream()], limit)
 
 @app.get("/alerts/history")
 def alert_history(limit: int = 100, user=Depends(require_user)):
+    limit = max(1, min(limit, 500))
     q = db.collection("alerts").order_by("created_at", direction=firestore.Query.DESCENDING).limit(limit)
     return [{"id": d.id, **{k: (v.isoformat() if hasattr(v, "isoformat") else v)
                             for k, v in d.to_dict().items()}} for d in q.stream()]

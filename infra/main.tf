@@ -9,7 +9,7 @@
 #                          Firestore <---- FastAPI (Cloud Run) <---- React PWA (Firebase Hosting)
 #                              |                                         ^   + Firebase Auth
 #                              +--------- public real-time reads --------+
-#                          FCM push notifications: subscriber -> client devices
+#                          FCM push notifications: planned, not implemented (API only)
 #
 # Files: main.tf (this), firebase.tf, ai.tf, backend.tf, variables.tf, outputs.tf
 ###############################################################################
@@ -95,7 +95,8 @@ resource "google_project_iam_member" "broker_roles" {
   for_each = toset([
     "roles/datastore.user",                 # read thresholds, write live/readings/alerts
     "roles/logging.logWriter",
-    "roles/firebasecloudmessaging.admin",   # send push notifications to the public
+    # No roles/firebasecloudmessaging.admin: nothing sends push notifications yet.
+    # Add it back together with the code that does (least privilege).
   ])
   project = var.project_id
   role    = each.value
