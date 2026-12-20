@@ -5,7 +5,7 @@ Based on CPC357 Lab Sheet 5 Data_Ingest_Script.py, with Firestore instead of Mon
 Same code as FloodSense_Setup_Guide.md section 9.6; only the configuration now
 comes from environment variables, which Terraform sets in the systemd service.
 """
-import json, os, threading, time
+import json, math, os, threading, time
 from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
@@ -233,22 +233,63 @@ def on_connect(client, userdata, flags, reason_code, properties):
         print("Successfully connected")
         client.subscribe(mqtt_topic)
 
+# ---------------- Message checks ----------------
+# Fields evaluate() reads and the type each must have. A field with the wrong type is
+# dropped, which evaluate() already treats as "missing" (e.g. "rain": "false" as text
+# would otherwise count as raining, since bool("false") is True). Other fields are kept.
+NUM, FLAG = "number", "bool"
+EXPECTED = {
+    "levelA_cm": NUM, "levelA_pct": NUM, "levelC_cm": NUM, "levelC_pct": NUM,
+    "levelB_cm": NUM, "turbidity_ntu": NUM, "ph": NUM, "tds_ppm": NUM,
+    "rain": FLAG, "ir_blocked": FLAG, "image_blocked": FLAG,
+}
+ZONES = ("zone1", "zone2")
+
+def type_ok(value, kind):
+    if kind == FLAG:
+        return isinstance(value, bool)
+    # bool counts as int in Python, so exclude it; NaN/Infinity are valid JSON to Python
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+def drop_bad_fields(data):
+    for key, kind in EXPECTED.items():
+        if key in data and not type_ok(data[key], kind):
+            print(f"Dropped {key}={data[key]!r} (expected {kind})")
+            del data[key]
+    return data
+
 def on_message(client, userdata, message):
+    try:
+        handle_message(message)
+    except Exception as e:  # noqa: BLE001 - one bad message must not stop the subscriber
+        print(f"Skipped message on {message.topic}: {e!r}")
+
+def handle_message(message):
     global last_live, last_hist
-    _, zone, kind = message.topic.split("/")
+    parts = message.topic.split("/")
+    if len(parts) != 3 or parts[1] not in ZONES:
+        return                                   # e.g. floodsense/zone3/... - not ours
+    _, zone, kind = parts
     payload = message.payload.decode("utf-8")
 
     if kind == "status":
+        if payload not in ("online", "offline"):
+            print(f"Bad status on {message.topic}: {payload[:80]!r}")
+            return
         with lock:
             state["status"][zone] = payload
         db.collection("live").document("state").set({"status": state["status"]}, merge=True)
         return
-    if kind == "cmd":
-        return
+    if kind not in ("telemetry", "snapshot"):
+        return                                   # cmd (our own output) or unknown kinds
     try:
         data = json.loads(payload)
     except ValueError:
-        print("Bad JSON:", payload)
+        print("Bad JSON:", payload[:200])
+        return
+    if not isinstance(data, dict):
+        print(f"Not a JSON object on {message.topic}: {payload[:80]}")
         return
 
     if kind == "snapshot":
@@ -259,6 +300,7 @@ def on_message(client, userdata, message):
 
     # telemetry
     print(f"Received message: {zone} {payload}")
+    data = drop_bad_fields(data)
     with lock:
         state[zone] = data
         seen[zone] = time.time()
