@@ -69,8 +69,22 @@ jobs:
           # The startup script only runs at boot, so a changed subscriber needs a reset to go live.
           # Skipped on the first deploy (VM was just created, it already booted with the new script).
           if [ -n "$before" ] && [ "$before" != "$after" ]; then
-            echo "Startup script changed: resetting $VM_NAME to install the new subscriber"
-            gcloud compute instances reset "$VM_NAME" --zone "$VM_ZONE" --quiet
+            status=$(gcloud compute instances describe "$VM_NAME" --zone "$VM_ZONE" --format='value(status)')
+            case "$status" in
+              TERMINATED|STOPPED|SUSPENDED)
+                # Stopped on purpose (e.g. to save credit): leave it. The new script runs at next start.
+                echo "::notice::$VM_NAME is $status, not reset. The new startup script runs when it is started."
+                ;;
+              *)
+                echo "Startup script changed: resetting $VM_NAME ($status) to install the new subscriber"
+                # Right after a metadata update the VM can briefly answer "resource is not ready".
+                for attempt in 1 2 3 4 5 6 7 8; do
+                  gcloud compute instances reset "$VM_NAME" --zone "$VM_ZONE" --quiet && break
+                  [ "$attempt" = 8 ] && { echo "::error::$VM_NAME could not be reset"; exit 1; }
+                  echo "Reset attempt $attempt failed, retrying in 15 s"; sleep 15
+                done
+                ;;
+            esac
           else
             echo "Startup script unchanged: VM not reset"
           fi
