@@ -64,7 +64,7 @@ terraform apply
 Wait 3–5 minutes for the VM to install everything, then check:
 
 ```bash
-gcloud compute ssh floodsense-broker --zone us-central1-a -- \
+gcloud compute ssh floodsense-broker --zone us-central1-a --tunnel-through-iap -- \
   'sudo tail -n 20 /var/log/floodsense-startup.log; systemctl status floodsense-subscriber --no-pager'
 ```
 
