@@ -1,11 +1,12 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { fmt } from '@/lib/format'
 
-function Reading({ label, value, limit }) {
+function Reading({ label, value, limit, warning }) {
   return (
     <div className="rounded-lg bg-slate-100 p-3">
       <p className="text-sm text-slate-500">{label}</p>
       <p className="text-2xl font-bold">{value}</p>
+      {warning && <p className="text-xs font-medium text-amber-700">{warning}</p>}
       <p className="text-xs text-slate-500">{limit}</p>
     </div>
   )
@@ -19,6 +20,11 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
   const t = thresholds
   const score = live?.eval?.mud_score
   const mudAlert = alerts.some((a) => a.type === 'MUD')
+  // The backend lists readings it rejected (missing or impossible, e.g. pH 15.4 from a
+  // loose wire) in eval.missing. Show "–" for those; Firestore keeps the raw value.
+  const rejected = live?.eval?.missing ?? []
+  const value = (key, v) => (rejected.includes(key) ? null : v)
+  const noReading = (key) => rejected.includes(key) && z1 ? 'no valid reading' : null
 
   return (
     <Card className={mudAlert ? 'border-2 border-red-300' : ''}>
@@ -28,9 +34,12 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
       <CardContent className="space-y-4">
         {offline && <p className="text-sm text-red-600">Zone 1 offline — no current readings</p>}
         <div className="grid grid-cols-3 gap-3">
-          <Reading label="Turbidity" value={fmt(z1?.turbidity_ntu, 'NTU', 0)} limit={t && `limit ${t.turbidity_ntu} NTU`} />
-          <Reading label="pH" value={fmt(z1?.ph, '', 2)} limit={t && `safe ${t.ph_min} – ${t.ph_max}`} />
-          <Reading label="TDS" value={fmt(z1?.tds_ppm, 'ppm', 0)} limit={t && `limit ${t.tds_ppm} ppm`} />
+          <Reading label="Turbidity" value={fmt(value('turbidity', z1?.turbidity_ntu), 'NTU', 0)}
+            warning={noReading('turbidity')} limit={t && `limit ${t.turbidity_ntu} NTU`} />
+          <Reading label="pH" value={fmt(value('ph', z1?.ph), '', 2)}
+            warning={noReading('ph')} limit={t && `safe ${t.ph_min} – ${t.ph_max}`} />
+          <Reading label="TDS" value={fmt(value('tds', z1?.tds_ppm), 'ppm', 0)}
+            warning={noReading('tds')} limit={t && `limit ${t.tds_ppm} ppm`} />
         </div>
 
         <div>

@@ -60,3 +60,13 @@ test('cards render the sensor lines', () => {
   expect(within(list).getByText('Camera: debris seen at drain outlet')).toBeInTheDocument()
   expect(screen.getByText('HIGH RISK')).toBeInTheDocument()
 })
+
+test('mud: a reading the backend rejected shows as no reading, not out of range', () => {
+  const live = {
+    ...SCENARIO_DATA.normal,
+    zone1: { ...SCENARIO_DATA.normal.zone1, ph: 15.45 },
+    eval: { ...SCENARIO_DATA.normal.eval, missing: ['ph'] },
+  }
+  const lines = sensorLines('MUD', live, t)
+  expect(lines.find((l) => l.text.startsWith('pH'))).toEqual({ text: 'pH sensor: no reading', hit: null })
+})

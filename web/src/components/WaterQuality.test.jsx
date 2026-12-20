@@ -17,3 +17,15 @@ test('zone 1 offline hides stale water quality values', () => {
   expect(screen.queryByText('812 NTU')).not.toBeInTheDocument()
   expect(screen.getByText(/Zone 1 offline/)).toBeInTheDocument()
 })
+
+test('a reading the backend rejected (eval.missing) shows a dash, not the raw value', () => {
+  const live = {
+    zone1: { turbidity_ntu: 50, ph: 15.45, tds_ppm: 215 },
+    status: { zone1: 'online' },
+    eval: { mud_score: 0, missing: ['ph'] },
+  }
+  render(<WaterQuality live={live} />)
+  expect(screen.queryByText('15.45')).not.toBeInTheDocument()
+  expect(screen.getByText('no valid reading')).toBeInTheDocument()
+  expect(screen.getByText('50 NTU')).toBeInTheDocument()
+})

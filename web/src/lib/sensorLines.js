@@ -60,9 +60,12 @@ export function sensorLines(type, live, t) {
   // MUD
   if (!z1) return [offline1]
   const score = live?.eval?.mud_score
-  const turb = reading(z1.turbidity_ntu)
-  const ph = reading(z1.ph)
-  const tds = reading(z1.tds_ppm)
+  // The backend lists readings it rejected as impossible (e.g. pH 15.4 from a loose wire).
+  const rejected = live?.eval?.missing ?? []
+  const quality = (key, v) => (rejected.includes(key) ? null : reading(v))
+  const turb = quality('turbidity', z1.turbidity_ntu)
+  const ph = quality('ph', z1.ph)
+  const tds = quality('tds', z1.tds_ppm)
   const turbHi = turb !== null && turb > t?.turbidity_ntu
   const phBad = ph !== null && (ph < t?.ph_min || ph > t?.ph_max)
   const tdsHi = tds !== null && tds > t?.tds_ppm
