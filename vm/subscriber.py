@@ -148,6 +148,17 @@ def override_ticker():
             print("ticker error:", e)
 
 # ---------------- Evaluation ----------------
+# Values outside these ranges can't come from a working sensor -> treated as "no reading".
+# turbidity: the firmware caps real mud at 3000 and sends -1 for a fault; pH scale is 0-14.
+VALID_RANGE = {"turbidity_ntu": (0, 3000), "ph": (0, 14), "tds_ppm": (0, 10000)}
+
+def reading(z, key, lo, hi):
+    """z[key] as a float, or None when it is missing, not a number, or outside lo..hi."""
+    v = z.get(key)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+        return None
+    return float(v)
+
 def evaluate():
     t = thresholds
     z1 = state["zone1"] if time.time() - seen["zone1"] < STALE_S else {}
@@ -182,14 +193,20 @@ def evaluate():
 
     # 3) Mud flood: turbidity / pH / TDS + rain -> risk score
     if z1:
-        turb_hi = z1.get("turbidity_ntu", 0) > t["turbidity_ntu"]
-        ph = z1.get("ph", 7)
-        ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
-        tds_hi = z1.get("tds_ppm", 0) > t["tds_ppm"]
+        # A missing, non-numeric or impossible value (e.g. turbidity -1 = wire off) is None:
+        # it adds no points and is not "exceeded", instead of counting as perfect water.
+        turb = reading(z1, "turbidity_ntu", *VALID_RANGE["turbidity_ntu"])
+        ph = reading(z1, "ph", *VALID_RANGE["ph"])
+        tds = reading(z1, "tds_ppm", *VALID_RANGE["tds_ppm"])
+        turb_hi = turb is not None and turb > t["turbidity_ntu"]
+        ph_bad = ph is not None and (ph < t["ph_min"] or ph > t["ph_max"])
+        tds_hi = tds is not None and tds > t["tds_ppm"]
         w = MUD_WEIGHTS
         score = w["turbidity"] * turb_hi + w["ph"] * ph_bad + w["tds"] * tds_hi + w["rain"] * rain
         exceeded = turb_hi or ph_bad or tds_hi
-        result.update({"mud_score": score})
+        result.update({"mud_score": score,
+                       "missing": [k for k, v in (("turbidity", turb), ("ph", ph), ("tds", tds))
+                                   if v is None]})
 
         # For the console: how many Zone 1 containers are over the flood level, and each
         # water-quality value as % of its threshold (100 % = at the limit).
@@ -199,13 +216,13 @@ def evaluate():
                                 "pct": round(100 * n_over / len(over)) if over else 0}
         mid, half = (t["ph_min"] + t["ph_max"]) / 2, (t["ph_max"] - t["ph_min"]) / 2 or 1
         result["quality_pct"] = {
-            "turbidity": round(100 * z1.get("turbidity_ntu", 0) / (t["turbidity_ntu"] or 1)),
-            "ph": round(100 * abs(ph - mid) / half),
-            "tds": round(100 * z1.get("tds_ppm", 0) / (t["tds_ppm"] or 1)),
+            "turbidity": None if turb is None else round(100 * turb / (t["turbidity_ntu"] or 1)),
+            "ph": None if ph is None else round(100 * abs(ph - mid) / half),
+            "tds": None if tds is None else round(100 * tds / (t["tds_ppm"] or 1)),
         }
         if exceeded and score >= t["mud_score_high"]:
-            open_alert("MUD", "high", {"score": score, "turbidity_ntu": z1.get("turbidity_ntu"),
-                                       "ph": ph, "tds_ppm": z1.get("tds_ppm"), "rain": rain})
+            open_alert("MUD", "high", {"score": score, "turbidity_ntu": turb,
+                                       "ph": ph, "tds_ppm": tds, "rain": rain})
         else:
             close_alert("MUD")
     return result
