@@ -33,26 +33,10 @@ variable "api_image" {
 }
 
 # --- MQTT ---------------------------------------------------------------------
-variable "mqtt_username" {
-  description = "Username devices use when mqtt_password is set"
-  type        = string
-  default     = "floodsense"
-}
-
-variable "mqtt_password" {
-  description = "Empty = anonymous, exactly like Lab Sheet 5 and the current firmware. Set it to require a login."
-  type        = string
-  default     = ""
-  sensitive   = true
-
-  validation {
-    condition     = var.mqtt_password == "" || can(regex("^[A-Za-z0-9_-]{12,}$", var.mqtt_password))
-    error_message = "Leave empty, or use at least 12 characters: letters, digits, '_' or '-'."
-  }
-}
-
+# MQTT logins and TLS certificates are generated on the VM itself (startup.sh.tftpl),
+# so no secret passes through Terraform state or instance metadata.
 variable "mqtt_allowed_cidrs" {
-  description = "Who may connect to port 1883 (Lab Sheet 5: 0.0.0.0/0)"
+  description = "Who may connect to MQTT over TLS on port 8883 (0.0.0.0/0 = anywhere; logins still required)"
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }

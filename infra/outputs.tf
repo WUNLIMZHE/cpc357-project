@@ -48,6 +48,11 @@ output "pi_env" {
   EOT
 }
 
+output "mqtt_device_setup_command" {
+  description = "Prints the CA certificate and the per-device MQTT passwords (generated on the VM, never stored in Terraform)"
+  value       = "gcloud compute ssh ${google_compute_instance.broker.name} --zone ${var.zone} --tunnel-through-iap -- 'sudo cat /etc/mosquitto/certs/ca.crt /etc/mosquitto/floodsense-credentials'"
+}
+
 output "restart_subscriber" {
   description = "Run after changing vm/subscriber.py (re-runs the startup script)"
   value       = "gcloud compute instances reset ${google_compute_instance.broker.name} --zone ${var.zone}"

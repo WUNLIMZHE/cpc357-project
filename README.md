@@ -3,7 +3,7 @@
 Infrastructure-as-code for FloodSense (CPC357 Group L). It follows the repo layout and data design in **FloodSense_Setup_Guide.md** and replaces the Terraform in its §12.
 
 ```
-Feather S3 (zone1) ─MQTT:1883─┐                                         Vertex AI (Gemini)
+Feather S3 (zone1) ─MQTTS:8883┐                                         Vertex AI (Gemini)
 Raspberry Pi (zone2) ─────────┼─► Mosquitto ─► Paho subscriber (e2-micro VM)      ▲
    │ MobileNet classifier     │              process & evaluate                   │
    └──────────────────────────┼──────────── "verify image" (only when blocked) ───┘
@@ -19,7 +19,7 @@ Raspberry Pi (zone2) ─────────┼─► Mosquitto ─► Paho 
 | Piece | File | Notes |
 |---|---|---|
 | APIs, service accounts, IAM | `infra/main.tf` | One account per component, least privilege |
-| VM `floodsense-broker` (e2-micro, 30 GB standard disk, static IP, firewall `allow-mqtt-1883`) | `infra/main.tf` | Startup script installs Mosquitto + the subscriber as `floodsense-subscriber` |
+| VM `floodsense-broker` (e2-micro, 30 GB standard disk, static IP, firewall `allow-mqtts-8883`) | `infra/main.tf` | Startup script installs Mosquitto (TLS, per-device logins, ACLs) + the subscriber as `floodsense-subscriber` |
 | Firestore `(default)` | `infra/main.tf` | Collections from guide §5: `live`, `readings`, `alerts`, `config` |
 | Artifact Registry `floodsense` + Cloud Run `floodsense-api` | `infra/main.tf` | Old images auto-deleted (free 0.5 GB) |
 | Firebase project, web app, Hosting site, **Auth** (email/password, public sign-up off), **Firestore rules** | `infra/firebase.tf` | Rules come from `firestore.rules` |
@@ -146,7 +146,6 @@ Repository secrets:
 |---|---|---|
 | `GCP_PROJECT_ID` | yes | `floodsense-groupl` |
 | `GCP_WIF_PROVIDER` | yes | Workload Identity provider, `projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/providers/github` |
-| `MQTT_PASSWORD` | no | Same as `mqtt_password` if you set one |
 | `BILLING_ACCOUNT_ID` | no | Same as `billing_account_id` if you set one |
 
 Repository variable (Settings → Secrets and variables → Actions → **Variables**):
@@ -154,6 +153,7 @@ Repository variable (Settings → Secrets and variables → Actions → **Variab
 | Variable | Default | Value |
 |---|---|---|
 | `DATA_SOURCE` | `live` | `live` = real data from Firestore and the API. `mock` = in-browser demo data with the scenario bar (any login works, nothing touches Firestore or the devices). |
+| `MQTT_ALLOWED_CIDRS` | `["0.0.0.0/0"]` | Who may reach MQTT over TLS (port 8883), as a JSON list, e.g. `["203.0.113.7/32"]`. Logins are required either way. |
 
 Vite bakes the data source into the build, so after changing it run **Actions → Deploy FloodSense → Run workflow** to redeploy.
 
@@ -204,7 +204,27 @@ The static IP stays the same. Logs: `journalctl -u floodsense-subscriber -f` on 
 | Deployer roles | + Project IAM Admin | Needed to grant roles |
 | — | Vertex AI (Pi), FCM, budget alert | New |
 
-Mosquitto stays **anonymous by default**, exactly as in Lab Sheet 5 and the current firmware. Set `mqtt_password` to require a login; the Feather and Pi then need the username and password in `client.connect(...)`.
+## MQTT security (differs from Lab Sheet 5)
+
+Lab Sheet 5 runs Mosquitto anonymously on plain port 1883. Here the startup script secures it:
+
+| Layer | What | Protects against |
+|---|---|---|
+| **TLS** on port 8883 | Traffic and passwords are encrypted; devices only accept the broker's certificate, signed by our own CA (no `setInsecure`) | Sniffing on shared Wi-Fi, tampering, a fake broker |
+| **Per-device logins** | `feather-zone1`, `rpi-zone2`, `subscriber`, each with a random 32-hex-char password | Anyone without a password |
+| **ACLs** (`/etc/mosquitto/acl`) | Each device may only publish its own zone's data and read its own commands; only the subscriber sends commands | A leaked device password being used to fake other zones or trigger the alarm |
+| **Firewall** | Only 8883 is open; plain 1883 listens on `127.0.0.1` for the subscriber. Optional `MQTT_ALLOWED_CIDRS` | Plain-text access from outside, and scanners |
+| **Subscriber input checks** | Bad JSON, wrong types and impossible values are dropped or marked missing | Malformed or broken messages crashing it or raising false alarms |
+
+The CA, the server key and the passwords are **generated on the VM on first boot** and stay on its disk (a reset keeps them). They never go through Terraform state, instance metadata or GitHub.
+
+**Set up a device:** print the CA certificate and the passwords with the command from `terraform output -raw mqtt_device_setup_command` (SSH through IAP), then:
+- **Feather:** copy `firmware/feather_zone1/secrets.h.example` to `secrets.h` (git-ignored), paste `feather-zone1`'s password and the certificate, flash.
+- **Pi:** save the certificate as `mqtt-ca.crt` next to `zone2_node.py`, set `MQTT_PASSWORD=` (the `rpi-zone2` value) in `pi.env`, `sudo systemctl restart floodsense-pi`.
+
+**Rotate:** on the VM, delete `/etc/mosquitto/floodsense-credentials` (passwords) or `/etc/mosquitto/certs/ca.key` (all certificates), reset the VM, then set up both devices again. If the VM is ever **recreated** (not just reset), it gets a new CA and new passwords too.
+
+**Known limits:** one shared CA key on the broker VM (whoever controls the VM can issue certificates); devices store their password in flash / `pi.env`; the Feather does not check certificate expiry dates (it has no clock), so rotate by hand.
 
 ## Troubleshooting
 

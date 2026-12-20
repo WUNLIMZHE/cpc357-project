@@ -12,7 +12,9 @@ env:
   IMAGE: us-central1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/floodsense/api:${{ github.sha }}
   # Optional Terraform inputs (leave the secrets unset to use the defaults)
   TF_VAR_project_id: ${{ secrets.GCP_PROJECT_ID }}
-  TF_VAR_mqtt_password: ${{ secrets.MQTT_PASSWORD }}
+  # Who may reach MQTT over TLS (port 8883): repo variable MQTT_ALLOWED_CIDRS as a JSON list,
+  # e.g. ["203.0.113.7/32"]. Unset = the whole internet (Terraform default).
+  TF_VAR_mqtt_allowed_cidrs: ${{ vars.MQTT_ALLOWED_CIDRS || '["0.0.0.0/0"]' }}
   TF_VAR_billing_account_id: ${{ secrets.BILLING_ACCOUNT_ID }}
 
 jobs:

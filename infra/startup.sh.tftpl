@@ -30,27 +30,111 @@ if [ "$(cat /opt/floodsense/.pkgs 2>/dev/null)" != "$PKGS" ]; then
   echo "$PKGS" > /opt/floodsense/.pkgs
 fi
 
-# --- 3. Mosquitto (Lab §2.2): listen on all interfaces ---------------------------
-# Ubuntu's default mosquitto.conf already has persistence, log_dest and
-# include_dir (same as the lab file), so only the listener settings go here.
-%{ if mqtt_password == "" ~}
-cat > /etc/mosquitto/conf.d/floodsense.conf <<'EOF'
-listener 1883 0.0.0.0
-allow_anonymous true
-EOF
+# --- 3. Mosquitto (Lab §2.2) secured: TLS + per-device logins + ACLs ------------
+#   8883 (all interfaces): MQTT over TLS for the Feather and the Pi
+#   1883 (127.0.0.1 only): plain MQTT for the subscriber on this same VM
+# The CA, the server key and the passwords are generated HERE, on first boot, and
+# kept on the boot disk (a reset keeps them). They never pass through Terraform
+# state, instance metadata or GitHub. Devices need ca.crt and their password:
+#   sudo cat /etc/mosquitto/certs/ca.crt /etc/mosquitto/floodsense-credentials
+# To rotate: delete the file(s), reboot, then update the devices.
+BROKER_IP='${broker_ip}'
+CERTS=/etc/mosquitto/certs
+CREDS=/etc/mosquitto/floodsense-credentials
+mkdir -p "$CERTS"
+chmod 755 "$CERTS"
+
+# CA: created once. Devices trust only certificates signed by this CA.
+if [ ! -f "$CERTS/ca.key" ]; then
+  echo "Creating FloodSense MQTT CA"
+  openssl ecparam -genkey -name prime256v1 -noout -out "$CERTS/ca.key"
+  openssl req -x509 -new -key "$CERTS/ca.key" -sha256 -days 3650 \
+    -subj "/CN=FloodSense MQTT CA" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -out "$CERTS/ca.crt"
+  rm -f "$CERTS/server.crt"          # new CA -> re-issue the server certificate
+fi
+chmod 600 "$CERTS/ca.key"
+chmod 644 "$CERTS/ca.crt"
+
+# Server certificate for the static IP. Re-issued when missing, issued for another
+# IP, or expiring within 30 days (devices keep working: they trust the CA, not this file).
+# The IP is in the SAN twice: as an IP entry (OpenSSL/Python check this) and as a
+# DNS entry (older mbedTLS on the ESP32 only compares DNS names, as text).
+if [ ! -f "$CERTS/server.crt" ] \
+   || ! openssl x509 -in "$CERTS/server.crt" -noout -checkend 2592000 >/dev/null \
+   || ! openssl x509 -in "$CERTS/server.crt" -noout -ext subjectAltName | grep -qwF "IP Address:$BROKER_IP"; then
+  echo "Issuing MQTT server certificate for $BROKER_IP"
+  openssl ecparam -genkey -name prime256v1 -noout -out "$CERTS/server.key"
+  openssl req -new -key "$CERTS/server.key" -subj "/CN=$BROKER_IP" -out "$CERTS/server.csr"
+  printf 'subjectAltName=IP:%s,DNS:%s\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' \
+    "$BROKER_IP" "$BROKER_IP" > "$CERTS/server.ext"
+  openssl x509 -req -in "$CERTS/server.csr" -CA "$CERTS/ca.crt" -CAkey "$CERTS/ca.key" \
+    -CAcreateserial -days 825 -sha256 -extfile "$CERTS/server.ext" -out "$CERTS/server.crt"
+  rm -f "$CERTS/server.csr" "$CERTS/server.ext"
+fi
+chown root:mosquitto "$CERTS/server.key"
+chmod 640 "$CERTS/server.key"
+
+# One login per client, random 32-hex-char passwords, created once (root-only file).
+if [ ! -f "$CREDS" ]; then
+  echo "Creating MQTT passwords"
+  ( umask 077
+    for user in subscriber feather-zone1 rpi-zone2; do
+      echo "$user=$(openssl rand -hex 16)"
+    done > "$CREDS" )
+fi
+chmod 600 "$CREDS"
 rm -f /etc/mosquitto/passwd
-%{ else ~}
-cat > /etc/mosquitto/conf.d/floodsense.conf <<'EOF'
-listener 1883 0.0.0.0
-allow_anonymous false
-password_file /etc/mosquitto/passwd
-EOF
-rm -f /etc/mosquitto/passwd
-touch /etc/mosquitto/passwd
-mosquitto_passwd -b /etc/mosquitto/passwd '${mqtt_user}' '${mqtt_password}'
+( umask 077; touch /etc/mosquitto/passwd )   # never world-readable, not even briefly
+while IFS='=' read -r user pass; do
+  mosquitto_passwd -b /etc/mosquitto/passwd "$user" "$pass"
+done < "$CREDS"
 chown root:mosquitto /etc/mosquitto/passwd
 chmod 640 /etc/mosquitto/passwd
-%{ endif ~}
+
+# ACLs: each device may only publish its own zone's data and read its own commands.
+# Anything not listed is denied (a denied publish is dropped by the broker).
+cat > /etc/mosquitto/acl <<'EOF'
+user subscriber
+topic readwrite floodsense/#
+
+user feather-zone1
+topic write floodsense/zone1/telemetry
+topic write floodsense/zone1/status
+topic read floodsense/zone1/cmd
+
+user rpi-zone2
+topic write floodsense/zone2/telemetry
+topic write floodsense/zone2/snapshot
+topic write floodsense/zone2/status
+topic read floodsense/zone2/cmd
+EOF
+chown root:mosquitto /etc/mosquitto/acl
+chmod 640 /etc/mosquitto/acl
+
+# Ubuntu's default mosquitto.conf already has persistence, log_dest and
+# include_dir (same as the lab file), so only these settings go here.
+cat > /etc/mosquitto/conf.d/floodsense.conf <<'EOF'
+per_listener_settings false
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl
+
+listener 1883 127.0.0.1
+
+listener 8883 0.0.0.0
+certfile /etc/mosquitto/certs/server.crt
+keyfile /etc/mosquitto/certs/server.key
+tls_version tlsv1.2
+EOF
+
+# The subscriber's own login, read by systemd (as root) before it starts the service.
+mkdir -p /etc/floodsense
+( umask 077
+  printf 'MQTT_USER=subscriber\nMQTT_PASSWORD=%s\n' "$(sed -n 's/^subscriber=//p' "$CREDS")" \
+    > /etc/floodsense/subscriber.env )
 
 systemctl enable mosquitto
 systemctl restart mosquitto
@@ -68,9 +152,8 @@ Wants=network-online.target
 
 [Service]
 Environment=PROJECT_ID=${project_id}
-Environment=MQTT_HOST=localhost
-Environment=MQTT_USER=${mqtt_user}
-Environment=MQTT_PASSWORD=${mqtt_password}
+Environment=MQTT_HOST=127.0.0.1
+EnvironmentFile=/etc/floodsense/subscriber.env
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory=/opt/floodsense
 ExecStart=/opt/floodsense/venv/bin/python /opt/floodsense/subscriber.py

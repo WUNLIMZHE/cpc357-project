@@ -132,8 +132,11 @@ resource "google_compute_address" "broker_ip" {
   depends_on = [google_project_service.apis]
 }
 
+# Devices reach Mosquitto only over TLS (8883). Plain 1883 listens on 127.0.0.1 for
+# the subscriber on the VM itself, so it is not opened here.
 resource "google_compute_firewall" "mqtt" {
-  name          = "allow-mqtt-1883"
+  name          = "allow-mqtts-8883"
+  description   = "MQTT over TLS from the FloodSense devices"
   network       = "default"
   direction     = "INGRESS"
   priority      = 1000
@@ -142,7 +145,7 @@ resource "google_compute_firewall" "mqtt" {
 
   allow {
     protocol = "tcp"
-    ports    = ["1883"]
+    ports    = ["8883"]
   }
 
   depends_on = [google_project_service.apis]
@@ -182,8 +185,7 @@ resource "google_compute_instance" "broker" {
   metadata = {
     startup-script = templatefile("${path.module}/startup.sh.tftpl", {
       project_id    = var.project_id
-      mqtt_user     = var.mqtt_username
-      mqtt_password = var.mqtt_password
+      broker_ip     = google_compute_address.broker_ip.address # goes into the TLS certificate
       subscriber_py = file("${path.module}/../vm/subscriber.py")
     })
   }

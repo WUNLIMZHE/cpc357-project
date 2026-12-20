@@ -5,6 +5,7 @@
  */
 #include <PubSubClient.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #define THINGNAME "FloodSense-Feather-Zone1-GroupL"
 
 // ---------------- Pin configuration (Maker Feather AIoT S3, see Section 3.3) ----------------
@@ -47,14 +48,23 @@ const char* WIFI_PWD  = "aksesg31";
 
 // MQTT configuration
 const char* MQTT_SERVER       = "34.121.216.97";            // VM static external IP
-const int   MQTT_PORT         = 1883;                        // Non-TLS communication port
+// MQTT login (MQTT_USER / MQTT_PASSWORD) and the broker's CA certificate (MQTT_CA_CERT)
+// come from secrets.h next to this sketch (git-ignored; copy secrets.h.example). The VM
+// generates all three; print them with: terraform output -raw mqtt_device_setup_command
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "secrets.h not found: copy secrets.h.example to secrets.h and fill it in (see the comments there)"
+#endif
+
+const int   MQTT_PORT         = 8883;                        // MQTT over TLS (plain 1883 is closed)
 const char* MQTT_TOPIC        = "floodsense/zone1/telemetry";
 const char* MQTT_CMD_TOPIC    = "floodsense/zone1/cmd";      // [FloodSense]
 const char* MQTT_STATUS_TOPIC = "floodsense/zone1/status";   // [FloodSense] LWT
 const unsigned long PUBLISH_INTERVAL_MS = 5000;
 
 char buffer[512] = "";   // Message buffer (bigger than lab: JSON payload)
-WiFiClient espClient;
+WiFiClientSecure espClient;   // TLS: encrypts the traffic and checks the broker's certificate
 PubSubClient client(espClient);
 
 // [FloodSense] runtime state
@@ -93,14 +103,20 @@ void callback(char* topic, byte* payload, unsigned int length) {
 // ---------------- Connect / reconnect to MQTT (non-blocking version of lab) ----------------
 bool reconnect() {
   Serial.print("Attempting MQTT connection: ");
-  // connect(id, willTopic, willQos, willRetain, willMessage)
-  if (client.connect(THINGNAME, MQTT_STATUS_TOPIC, 1, true, "offline")) {
+  // connect(id, user, pass, willTopic, willQos, willRetain, willMessage)
+  if (client.connect(THINGNAME, MQTT_USER, MQTT_PASSWORD, MQTT_STATUS_TOPIC, 1, true, "offline")) {
     Serial.println("Connected to GCP MQTT");
     client.publish(MQTT_STATUS_TOPIC, "online", true);
     client.subscribe(MQTT_CMD_TOPIC);
   } else {
     Serial.print("Failed, rc = ");
     Serial.print(client.state());
+    if (client.state() == 5) Serial.print(" (not authorised: check MQTT_USER / MQTT_PASSWORD in secrets.h)");
+    if (client.state() == -2) {                       // TCP/TLS failed: say why (e.g. wrong CA certificate)
+      char err[100];
+      espClient.lastError(err, sizeof(err));
+      Serial.printf(" (connection/TLS failed: %s)", err);
+    }
     Serial.println(". Retrying in 5 seconds...");
   }
   return client.connected();
@@ -215,6 +231,8 @@ void setup() {
   pinMode(BUZZER_PIN, OUTPUT); buzzer(false);
 
   setup_wifi();                                  // Connect to the WiFi network
+  espClient.setCACert(MQTT_CA_CERT);             // trust only our broker's CA (no setInsecure)
+  espClient.setHandshakeTimeout(10);             // seconds; don't block the local alarm for long
   client.setServer(MQTT_SERVER, MQTT_PORT);      // Set up the MQTT client
   client.setBufferSize(512);                     // [FloodSense] larger JSON
   client.setCallback(callback);                  // [FloodSense] receive commands

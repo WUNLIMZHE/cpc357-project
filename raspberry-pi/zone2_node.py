@@ -66,9 +66,10 @@ load_env_file(os.path.join(HERE, "pi.env"))
 env = os.environ.get
 
 MQTT_SERVER = env("MQTT_SERVER", "")             # terraform output -raw broker_ip
-MQTT_PORT = int(env("MQTT_PORT", "1883"))
-MQTT_USER = env("MQTT_USER", "floodsense")
-MQTT_PASSWORD = env("MQTT_PASSWORD", "")          # empty = anonymous (Terraform default)
+MQTT_PORT = int(env("MQTT_PORT", "8883"))         # MQTT over TLS
+MQTT_USER = env("MQTT_USER", "rpi-zone2")
+MQTT_PASSWORD = env("MQTT_PASSWORD", "")          # generated on the VM, see pi.env.example
+MQTT_CA_CERT = env("MQTT_CA_CERT", os.path.join(HERE, "mqtt-ca.crt"))  # broker's CA certificate
 CLIENT_ID = "FloodSense-RPi-Zone2-GroupL"
 T_TELEMETRY = "floodsense/zone2/telemetry"
 T_SNAPSHOT = "floodsense/zone2/snapshot"
@@ -268,6 +269,12 @@ def make_client():
         client = mqtt.Client(client_id=CLIENT_ID)
     if MQTT_PASSWORD:
         client.username_pw_set(MQTT_USER, MQTT_PASSWORD)
+    # TLS: encrypt the traffic and only accept a broker certificate signed by our CA,
+    # issued for MQTT_SERVER (paho checks the hostname/IP by default).
+    if not os.path.exists(MQTT_CA_CERT):
+        sys.exit(f"No MQTT CA certificate at {MQTT_CA_CERT} - copy the broker's ca.crt there "
+                 f"(see pi.env.example) or set MQTT_CA_CERT in pi.env.")
+    client.tls_set(ca_certs=MQTT_CA_CERT)
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = on_message

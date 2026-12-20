@@ -1,10 +1,12 @@
 # Copy to terraform.tfvars (git-ignored) and fill in.
 project_id = "floodsense-groupl"
 
-# Optional: require a login on Mosquitto. Empty (default) = anonymous, as in
-# Lab Sheet 5 and the current Feather/Pi code. If you set it, also add the
-# username/password to client.connect() on the Feather and the Pi.
-# mqtt_password = "a-long-random-password"
+# MQTT needs no settings here: the VM generates its TLS certificates and one password
+# per device on first boot. Get them with: terraform output -raw mqtt_device_setup_command
+
+# Optional: only these addresses may reach MQTT over TLS, port 8883 (default: everyone).
+# Also set the MQTT_ALLOWED_CIDRS repo variable, or the next CI deploy reopens it.
+# mqtt_allowed_cidrs = ["203.0.113.7/32"]
 
 # Optional: email alerts as the credit is used (Billing > Account management).
 # billing_account_id = "0192A5-CEFA19-819307"
