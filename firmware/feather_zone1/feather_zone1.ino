@@ -28,8 +28,10 @@ const float MAX_LEVEL_C_CM     = 15.0;
 const float DIV_RATIO          = 1.5;   // (R1+R2)/R2 for 10k/20k divider (turbidity)
 const float PH_DIV_RATIO       = 1.0;   // pH wired direct (Gravity pH V2 output max 3.0 V)
 const float TURB_CLEAN_V       = 3.30;  // turbidity sensor voltage (5V scale) in CLEAN water (measured 3.30 V on this rig)
+const float TURB_FAULT_V       = 0.20;  // below this (5V scale) = wire off / no power -> no reading (check: unplug signal, read turbidity_v)
 const float PH_NEUTRAL_V       = 1.50;  // pH board output at pH 7 (Gravity pH V2: ~1.50 V; calibrate with pH 7 buffer)
 const float PH_SLOPE_V         = 0.1775; // volts per pH unit (Gravity pH V2 default: pH4 ~2.03 V, pH7 ~1.50 V)
+const float PH_FAULT_V         = 0.20;  // below this = pH board unpowered -> no reading (pH 14 = ~0.26 V; check: unplug board VCC, read ph_v)
 const float EC_K               = 1.0;   // EC cell constant (1413 uS/cm buffer: EC_K = 1.413 / reported mS/cm)
 const float WATER_TEMP_C       = 25.0;  // water temperature used for EC compensation (no temperature probe)
 const float LOCAL_FLOOD_PCT    = 70.0;  // [FloodSense] local fallback threshold
@@ -136,13 +138,22 @@ float readVolts(int pin) {                            // averaged, calibrated AD
 }
 
 float turbidityNTU(float v5) {                        // DFRobot SEN0189 curve
+  // ~0 V = signal wire off or sensor unpowered (the divider's 20k pulls the pin to GND).
+  // Report -1 = "no reading" (like the ultrasonics) instead of 3000 NTU, so a loose wire
+  // can't raise a false MUD alarm. Real mud stays well above this.
+  if (v5 < TURB_FAULT_V) return -1;
   v5 += (4.20f - TURB_CLEAN_V);                       // shift so clean water = 4.2V
-  if (v5 < 2.5f) return 3000;
+  if (v5 < 2.5f) return 3000;                         // real but off-scale: ">= 3000 NTU" (curve = 3000 at 2.5V)
   float ntu = -1120.4f * v5 * v5 + 5742.3f * v5 - 4352.9f;
   return ntu < 0 ? 0 : ntu;
 }
 
-float phValue(float v5) { return 7.0f + (PH_NEUTRAL_V - v5) / PH_SLOPE_V; }
+float phValue(float v5) {
+  // ~0 V = pH board unpowered (VCC/GND wire off). pH 14 is ~0.26 V, so below PH_FAULT_V
+  // can't be real water: report -1 = "no reading" instead of pH ~15.5 (same idea as turbidity).
+  if (v5 < PH_FAULT_V) return -1;
+  return 7.0f + (PH_NEUTRAL_V - v5) / PH_SLOPE_V;
+}
 
 float ecMsCm(float v, float tempC = WATER_TEMP_C) {   // DFRobot Gravity EC (K=1) V2 formula (DFRobot_EC library)
   float rawEC = 1000.0f * (v * 1000.0f) / 820.0f / 200.0f;   // 1000 x mV / RES2 (820) / ECREF (200) = mS/cm (= mV / 164)
