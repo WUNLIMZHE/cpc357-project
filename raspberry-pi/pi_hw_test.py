@@ -122,6 +122,7 @@ def watch_ultrasonic():
 def check_camera():
     print("\n[3] Camera A (CSI)")
     import cv2
+    from libcamera import Transform
     from picamera2 import Picamera2
 
     cams = Picamera2.global_camera_info()
@@ -133,7 +134,11 @@ def check_camera():
 
     cam = Picamera2()
     try:
-        cam.configure(cam.create_still_configuration(main={"size": (640, 480), "format": "RGB888"}))
+        # same 180° flip as zone2_node.py (camera mounted upside down); CAMERA_ROTATE_180=0 to disable
+        rotate = os.environ.get("CAMERA_ROTATE_180", "1") == "1"
+        transform = Transform(hflip=1, vflip=1) if rotate else Transform()
+        cam.configure(cam.create_still_configuration(
+            main={"size": (640, 480), "format": "RGB888"}, transform=transform))
         cam.start()
         time.sleep(2)                                   # auto-exposure settle
         frame = cam.capture_array()                     # BGR order, OpenCV-ready

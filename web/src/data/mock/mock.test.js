@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from 'vitest'
 import { fullHeightCm } from '@/lib/levels'
 import { createMockBackend } from './backend'
-import { sampleHistory } from './history'
+import { createSmoother, sampleHistory } from './history'
 import { SCENARIO_DATA } from './scenarios'
 
 const NOW = 1_800_000_000_000
@@ -112,4 +112,20 @@ test('readings and history carry water-quality % of limit', async () => {
   expect(row).toHaveProperty('turbidity_pct')
   expect(row).toHaveProperty('ph_pct')
   expect(row).toHaveProperty('tds_pct')
+})
+
+test('smoother adds EMA _s fields like smooth_readings() in the subscriber', () => {
+  const smooth = createSmoother(0.2)
+  expect(smooth({ levelA_cm: 10 }, { levelB_cm: 5 })).toEqual([{ levelA_cm: 10, levelA_cm_s: 10 }, { levelB_cm: 5, levelB_cm_s: 5 }])
+  expect(smooth({ levelA_cm: 20 }, {})[0].levelA_cm_s).toBe(12)
+  // -1 (no echo) passes through and does not move the average
+  expect(smooth({ levelA_cm: -1 }, {})[0].levelA_cm_s).toBe(-1)
+  expect(smooth({ levelA_cm: 20 }, {})[0].levelA_cm_s).toBe(13.6)
+})
+
+test('history rows carry the smoothed copies', () => {
+  const row = sampleHistory(NOW, 1).at(-1)
+  expect(row.levelA_cm_s).toEqual(expect.any(Number))
+  expect(row.levelB_cm_s).toEqual(expect.any(Number))
+  expect(row.turbidity_ntu_s).toEqual(expect.any(Number))
 })

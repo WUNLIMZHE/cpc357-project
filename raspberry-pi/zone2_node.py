@@ -38,6 +38,7 @@ import argparse, base64, json, os, sys, threading, time
 import cv2
 import paho.mqtt.client as mqtt
 from gpiozero import DigitalInputDevice, DigitalOutputDevice
+from libcamera import Transform
 from picamera2 import Picamera2
 from PIL import Image
 
@@ -82,6 +83,7 @@ MAX_LEVEL_B_CM = float(env("MAX_LEVEL_B_CM", "15.0"))          # water depth tha
 TELEMETRY_EVERY_S = 5
 SNAPSHOT_EVERY_S = 30
 
+CAMERA_ROTATE_180 = env("CAMERA_ROTATE_180", "1") == "1"  # camera mounted upside down -> flip frames
 ROI = tuple(int(v) for v in env("ROI", "200,180,240,200").split(","))  # x,y,w,h in the 640x480 frame (Gemini crop)
 
 MODEL_PATH = env("BLOCKAGE_MODEL", os.path.join(HERE, "blockage_mobilenet.tflite"))
@@ -156,7 +158,9 @@ picam2 = None
 def start_camera():
     global picam2
     picam2 = Picamera2()
-    picam2.configure(picam2.create_still_configuration(main={"size": (640, 480), "format": "RGB888"}))
+    transform = Transform(hflip=1, vflip=1) if CAMERA_ROTATE_180 else Transform()  # 180° in the ISP, no CPU cost
+    picam2.configure(picam2.create_still_configuration(
+        main={"size": (640, 480), "format": "RGB888"}, transform=transform))
     picam2.start()
     time.sleep(2)                       # auto-exposure settle
 

@@ -19,6 +19,9 @@ import { useAuth } from '@/hooks/useAuth'
 import { useSubscription } from '@/hooks/useSubscription'
 import { chartValue } from '@/lib/format'
 
+const ZONE1_SMOOTHED = ['levelA_cm', 'levelC_cm', 'levelA_pct', 'levelC_pct', 'turbidity_ntu', 'ph', 'tds_ppm']
+const ZONE2_SMOOTHED = ['levelB_cm', 'levelB_pct']
+
 // Readings from Firestore -> the flat row shape the charts use.
 // level_diff_cm is not passed through chartValue: a negative A − B is a real value.
 function toRow({ ts, zone1, zone2, eval: ev }) {
@@ -39,6 +42,11 @@ function toRow({ ts, zone1, zone2, eval: ev }) {
     tds_pct: chartValue(ev?.quality_pct?.tds),
     mud_score: chartValue(ev?.mud_score),
     rain: zone1?.rain ?? null,
+    // EMA-smoothed copies from the subscriber, drawn as the strong line next to the raw one
+    ...Object.fromEntries(
+      [...ZONE1_SMOOTHED.map((k) => [k, zone1]), ...ZONE2_SMOOTHED.map((k) => [k, zone2])]
+        .map(([k, zone]) => [`${k}_s`, chartValue(zone?.[`${k}_s`])]),
+    ),
   }
 }
 

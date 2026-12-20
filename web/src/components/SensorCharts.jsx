@@ -6,6 +6,8 @@ import { floodLevelCm } from '@/lib/levels'
 // rows: [{ ts, levelA_cm, levelB_cm, levelC_cm, levelA_pct, levelB_pct, levelC_pct, level_diff_cm,
 //          turbidity_ntu, ph, tds_ppm, turbidity_pct, ph_pct, tds_pct, mud_score, rain }] — same shape as FastAPI /history.
 // Every value, including the % ones, comes from the backend; this file only draws them.
+// A sensor with an EMA-smoothed copy (<key>_s, from vm/subscriber.py) is drawn twice: the
+// smoothed line strong and solid, the raw line thin, dashed and faded behind it.
 // Exception: the cm flood lines. The container height is not sent, so it is worked out
 // from the rows' cm and % readings (lib/levels.js); a line is hidden until that is possible.
 function Chart({ title, rows, lines, unit, refs = [], domain, ticks, longRange }) {
@@ -24,9 +26,17 @@ function Chart({ title, rows, lines, unit, refs = [], domain, ticks, longRange }
           <YAxis unit={unit} domain={domain} ticks={ticks} fontSize={12} width={60} />
           <Tooltip labelFormatter={(ts) => new Date(ts).toLocaleString()} />
           <Legend />
-          {lines.map((l) => (
-            <Line key={l.key} type={l.type ?? 'linear'} dataKey={l.key} name={l.name} stroke={l.color} dot={false} isAnimationActive={false} connectNulls />
-          ))}
+          {lines.flatMap((l) => {
+            const line = { type: l.type ?? 'linear', stroke: l.color, dot: false, isAnimationActive: false, connectNulls: true }
+            const smoothKey = `${l.key}_s`
+            if (!rows.some((r) => r[smoothKey] != null)) {
+              return [<Line key={l.key} {...line} dataKey={l.key} name={l.name} />]
+            }
+            return [
+              <Line key={l.key} {...line} dataKey={l.key} name={`${l.name} (raw)`} strokeWidth={1} strokeDasharray="4 3" strokeOpacity={0.45} />,
+              <Line key={smoothKey} {...line} dataKey={smoothKey} name={`${l.name} (smoothed)`} strokeWidth={2.5} />,
+            ]
+          })}
           {refs.map((r) => (
             <ReferenceLine
               key={r.label}

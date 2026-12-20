@@ -120,6 +120,10 @@ def history_row(r: dict) -> dict:
         "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"), "tds_ppm": z1.get("tds_ppm"),
         "turbidity_pct": q.get("turbidity"), "ph_pct": q.get("ph"), "tds_pct": q.get("tds"),
         "rain": z1.get("rain"), "mud_score": ev.get("mud_score"),
+        # EMA-smoothed copies from the subscriber (missing in docs written before smoothing)
+        **{f"{k}_s": z.get(f"{k}_s") for z, keys in (
+            (z1, ("levelA_cm", "levelC_cm", "levelA_pct", "levelC_pct", "turbidity_ntu", "ph", "tds_ppm")),
+            (z2, ("levelB_cm", "levelB_pct"))) for k in keys},
     }
 
 MAX_HISTORY_HOURS = 24 * 7   # longest range on the History page; one reading per 30 s

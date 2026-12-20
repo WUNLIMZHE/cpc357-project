@@ -1,7 +1,7 @@
 // A pretend backend for offline development. It serves the hand-written scenario data
 // and simply stores whatever the operator sends — no flood/blockage/mud rules run here.
 import { DEFAULT_THRESHOLDS } from '@/config'
-import { jitterEval, jitterObject, sampleHistory, toHistoryRow } from './history'
+import { createSmoother, jitterEval, jitterObject, sampleHistory, toHistoryRow } from './history'
 import { SCENARIO_DATA } from './scenarios'
 
 export function createMockBackend({ now = Date.now, random = Math.random } = {}) {
@@ -13,6 +13,7 @@ export function createMockBackend({ now = Date.now, random = Math.random } = {})
   let live = null
   let history = sampleHistory(now(), 7, 2, random)
   const readings = []
+  const smooth = createSmoother()
   const listeners = new Set()
   const authListeners = new Set()
 
@@ -35,8 +36,7 @@ export function createMockBackend({ now = Date.now, random = Math.random } = {})
 
   function tick() {
     const data = SCENARIO_DATA[scenario]
-    const zone1 = jitterObject(data.zone1, random)
-    const zone2 = jitterObject(data.zone2, random)
+    const [zone1, zone2] = smooth(jitterObject(data.zone1, random), jitterObject(data.zone2, random))
     const ev = jitterEval(data.eval, random)
     const manual = activeOverride()
     // Stand-in for the subscriber: while an override is active it is sent as the command.
