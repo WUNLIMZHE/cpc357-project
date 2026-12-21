@@ -12,28 +12,33 @@ afterEach(cleanup)
 const t = DEFAULT_THRESHOLDS
 const hits = (lines) => lines.filter((l) => l.hit).map((l) => l.text)
 
-test('flood: level sensors show A and C, rain sensor says raining', () => {
+test('flood: level sensors show A and B, rain sensor says raining', () => {
   const lines = sensorLines('FLOOD', SCENARIO_DATA.flood, t)
-  expect(lines[0].text).toBe('Level sensors: Container A 85% full, Container C 85% full (flood at 70%)')
+  expect(lines[0].text).toBe('Level sensors: Container A 85% full, Container B 85% full (flood at 70%)')
   expect(lines[0].hit).toBe(true)
   expect(lines[1]).toEqual({ text: 'Rain sensor: raining', hit: true })
 })
 
-test('blockage: level difference, camera and IR are all marked', () => {
-  const lines = sensorLines('BLOCKAGE', SCENARIO_DATA.blockage, t)
-  expect(hits(lines)).toEqual([
-    'Level sensors: upstream A is 9.0 cm higher than downstream B (alert at 5 cm)',
-    'Camera: debris seen at drain outlet',
-    'IR sensor: object detected in drain',
-  ])
+test('flood: data C is labelled Container A and data A is labelled Container B', () => {
+  const live = { ...SCENARIO_DATA.normal, zone1: { ...SCENARIO_DATA.normal.zone1, levelA_pct: 40, levelC_pct: 35 } }
+  expect(sensorLines('FLOOD', live, t)[0].text).toContain('Container A 35% full, Container B 40% full')
 })
 
-test('mud: turbidity, pH, TDS and rain are marked', () => {
+test('blockage: level difference and camera are marked, IR is not shown', () => {
+  const lines = sensorLines('BLOCKAGE', SCENARIO_DATA.blockage, t)
+  expect(hits(lines)).toEqual([
+    'Level sensors: upstream B is 9.0 cm higher than downstream C (alert at 5 cm)',
+    'Camera: debris seen at drain outlet',
+  ])
+  expect(lines.some((l) => l.text.includes('IR'))).toBe(false)
+})
+
+test('mud: turbidity, pH, EC and rain are marked', () => {
   const texts = hits(sensorLines('MUD', SCENARIO_DATA.mud, t))
   expect(texts).toContain('Risk score 100 / 100 (alert at 60)')
   expect(texts).toContain('Turbidity sensor: muddy water, 1500 NTU (limit 1000)')
   expect(texts).toContain('pH sensor: 5.5, outside 6.0–8.5')
-  expect(texts).toContain('TDS sensor: high, 700 ppm (limit 500)')
+  expect(texts).toContain('EC sensor: high, 1.40 mS/cm (limit 1.00)')
   expect(texts).toContain('Rain sensor: raining')
 })
 

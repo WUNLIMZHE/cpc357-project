@@ -1,7 +1,8 @@
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Toaster } from '@/components/ui/sonner'
 import Layout from '@/components/Layout'
+import RequireAuth from '@/components/RequireAuth'
 import { configError } from '@/data'
 import ConsolePage from '@/pages/ConsolePage'
 import HistoryPage from '@/pages/HistoryPage'
@@ -31,13 +32,17 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<Layout />}>
-          <Route path="/" element={<ConsolePage />} />
-          <Route path="/history" element={<HistoryPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/login" element={<LoginPage />} />
+        <Route path="/" element={<PublicPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<Layout />}>
+            <Route path="/console" element={<ConsolePage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Route>
         </Route>
-        <Route path="/public" element={<PublicPage />} />
+        {/* Unknown addresses, and /public where the public page used to be */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster richColors />
     </BrowserRouter>
