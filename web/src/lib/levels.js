@@ -3,7 +3,7 @@
 // It rounds pct to a whole number and cm to 0.1, so low readings are inaccurate
 // (about ±1.3 cm at 10 % full): only readings at MIN_PCT or fuller are used, and the median is taken.
 
-export const MIN_PCT = 20
+const MIN_PCT = 20
 
 const round1 = (v) => Math.round(v * 10) / 10
 const valid = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0

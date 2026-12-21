@@ -59,9 +59,16 @@ const LEVEL_LINES = [
   { key: 'levelB', name: 'C (downstream)', color: '#2563eb' },
 ]
 
+// Same name and colour in the exact and the % view.
+const TURBIDITY = { name: 'Turbidity', color: '#92400e' }
+const PH = { name: 'pH', color: '#7c3aed' }
+const EC = { name: 'EC', color: '#0891b2' }
+
 export default function SensorCharts({ rows = [], thresholds: t, longRange = false }) {
   const [view, setView] = useState('exact')
   const pct = view === 'pct'
+  // Limit lines from [threshold key, label] pairs; none until the thresholds are loaded.
+  const limits = (...pairs) => (t ? pairs.map(([key, label]) => ({ y: t[key], label })) : [])
   // rain is true/false; the chart needs 1 (raining) / 0 (dry).
   const data = useMemo(
     () => rows.map((r) => ({ ...r, rain_on: r.rain === null || r.rain === undefined ? null : Number(r.rain) })),
@@ -101,7 +108,7 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               unit=" %"
               domain={[0, 100]}
               lines={LEVEL_LINES.map((l) => ({ ...l, key: `${l.key}_pct` }))}
-              refs={t ? [{ y: t.flood_level_pct, label: 'flood level' }] : []}
+              refs={limits(['flood_level_pct', 'flood level'])}
             />
           ) : (
             <Chart
@@ -120,7 +127,7 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
             title="B − C difference (cm)"
             unit=" cm"
             lines={[{ key: 'level_diff_cm', name: 'B − C', color: '#ea580c' }]}
-            refs={t ? [{ y: t.blockage_diff_cm, label: 'blockage' }] : []}
+            refs={limits(['blockage_diff_cm', 'blockage'])}
           />
         </TabsContent>
 
@@ -131,9 +138,9 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               title="Water quality (% of limit)"
               unit=" %"
               lines={[
-                { key: 'turbidity_pct', name: 'Turbidity', color: '#92400e' },
-                { key: 'ph_pct', name: 'pH', color: '#7c3aed' },
-                { key: 'ec_pct', name: 'EC', color: '#0891b2' },
+                { ...TURBIDITY, key: 'turbidity_pct' },
+                { ...PH, key: 'ph_pct' },
+                { ...EC, key: 'ec_pct' },
               ]}
               refs={[{ y: 100, label: 'limit' }]}
             />
@@ -143,22 +150,22 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
                 {...common}
                 title="Turbidity (NTU)"
                 unit=" NTU"
-                lines={[{ key: 'turbidity_ntu', name: 'Turbidity', color: '#92400e' }]}
-                refs={t ? [{ y: t.turbidity_ntu, label: 'limit' }] : []}
+                lines={[{ ...TURBIDITY, key: 'turbidity_ntu' }]}
+                refs={limits(['turbidity_ntu', 'limit'])}
               />
               <Chart
                 {...common}
                 title="pH"
                 unit=""
-                lines={[{ key: 'ph', name: 'pH', color: '#7c3aed' }]}
-                refs={t ? [{ y: t.ph_min, label: 'pH min' }, { y: t.ph_max, label: 'pH max' }] : []}
+                lines={[{ ...PH, key: 'ph' }]}
+                refs={limits(['ph_min', 'pH min'], ['ph_max', 'pH max'])}
               />
               <Chart
                 {...common}
                 title="EC (mS/cm)"
                 unit=""
-                lines={[{ key: 'ec_mscm', name: 'EC', color: '#0891b2' }]}
-                refs={t ? [{ y: t.ec_mscm, label: 'limit' }] : []}
+                lines={[{ ...EC, key: 'ec_mscm' }]}
+                refs={limits(['ec_mscm', 'limit'])}
               />
             </>
           )}
@@ -172,7 +179,7 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
             unit=""
             domain={[0, 100]}
             lines={[{ key: 'mud_score', name: 'Risk score', color: '#92400e' }]}
-            refs={t ? [{ y: t.mud_score_high, label: 'alert at' }] : []}
+            refs={limits(['mud_score_high', 'alert at'])}
           />
           <Chart
             {...common}

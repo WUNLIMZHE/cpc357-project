@@ -1,4 +1,5 @@
 // Sample readings so the history charts have something to show offline.
+import { toRow, ZONE_FIELDS } from '@/lib/readings'
 import { SCENARIO_DATA } from './scenarios'
 
 // Decimals kept for fields that need more than the default; EC in mS/cm is a small number.
@@ -16,15 +17,9 @@ export function jitterObject(obj, random = Math.random) {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, jitter(v, random, DIGITS[k])]))
 }
 
-// Flat rows in the same shape as FastAPI GET /history.
 // Wiggle the backend's water-quality % so the % charts move like the exact ones.
 export function jitterEval(ev, random = Math.random) {
   return ev && { ...ev, quality_pct: jitterObject(ev.quality_pct, random) }
-}
-
-const SMOOTHED = {
-  zone1: ['levelA_cm', 'levelC_cm', 'levelA_pct', 'levelC_pct', 'turbidity_ntu', 'ph', 'ec_mscm'],
-  zone2: ['levelB_cm', 'levelB_pct'],
 }
 
 // Stand-in for smooth_readings() in vm/subscriber.py: EMA, adds <field>_s next to each raw
@@ -49,30 +44,12 @@ function smoothZone(prev, zone, fields, alpha) {
 export function createSmoother(alpha = 0.2) {
   const prev1 = {}
   const prev2 = {}
-  return (zone1, zone2) => [smoothZone(prev1, zone1, SMOOTHED.zone1, alpha), smoothZone(prev2, zone2, SMOOTHED.zone2, alpha)]
+  return (zone1, zone2) => [smoothZone(prev1, zone1, ZONE_FIELDS.zone1, alpha), smoothZone(prev2, zone2, ZONE_FIELDS.zone2, alpha)]
 }
 
+// A flat row as FastAPI GET /history returns it: the time is an ISO string there.
 export function toHistoryRow(ts, zone1, zone2, ev) {
-  const smoothedKeys = [...SMOOTHED.zone1.map((k) => [k, zone1]), ...SMOOTHED.zone2.map((k) => [k, zone2])]
-  return {
-    ...Object.fromEntries(smoothedKeys.map(([k, zone]) => [`${k}_s`, zone?.[`${k}_s`] ?? null])),
-    ts: new Date(ts).toISOString(),
-    levelA_cm: zone1?.levelA_cm ?? null,
-    levelB_cm: zone2?.levelB_cm ?? null,
-    levelC_cm: zone1?.levelC_cm ?? null,
-    levelA_pct: zone1?.levelA_pct ?? null,
-    levelB_pct: zone2?.levelB_pct ?? null,
-    levelC_pct: zone1?.levelC_pct ?? null,
-    level_diff_cm: ev?.level_diff_cm ?? null,
-    turbidity_pct: ev?.quality_pct?.turbidity ?? null,
-    ph_pct: ev?.quality_pct?.ph ?? null,
-    ec_pct: ev?.quality_pct?.ec ?? null,
-    turbidity_ntu: zone1?.turbidity_ntu ?? null,
-    ph: zone1?.ph ?? null,
-    ec_mscm: zone1?.ec_mscm ?? null,
-    rain: zone1?.rain ?? null,
-    mud_score: ev?.mud_score ?? null,
-  }
+  return toRow({ ts: new Date(ts).toISOString(), zone1, zone2, eval: ev })
 }
 
 export function sampleHistory(nowMs, days = 7, stepMin = 2, random = Math.random) {
