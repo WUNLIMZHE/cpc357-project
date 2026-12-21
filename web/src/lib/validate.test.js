@@ -13,7 +13,7 @@ describe('validateThresholds', () => {
     expect(validateThresholds({ ...d, flood_level_pct: 120 })).toHaveProperty('flood_level_pct')
   })
   test('negative value is rejected', () => {
-    expect(validateThresholds({ ...d, tds_ppm: -1 })).toHaveProperty('tds_ppm')
+    expect(validateThresholds({ ...d, ec_mscm: -1 })).toHaveProperty('ec_mscm')
   })
   test('empty value is required', () => {
     expect(validateThresholds({ ...d, turbidity_ntu: '' }).turbidity_ntu).toBe('Required')
@@ -39,6 +39,6 @@ describe('validateThresholds edge input', () => {
     expect(validateThresholds({ ...d, turbidity_ntu: '   ' }).turbidity_ntu).toBe('Required')
   })
   test('Infinity is not a number', () => {
-    expect(validateThresholds({ ...d, tds_ppm: 'Infinity' }).tds_ppm).toBe('Must be a number')
+    expect(validateThresholds({ ...d, ec_mscm: 'Infinity' }).ec_mscm).toBe('Must be a number')
   })
 })

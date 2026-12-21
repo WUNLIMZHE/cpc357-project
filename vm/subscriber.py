@@ -25,19 +25,20 @@ STALE_S = 30                          # ignore a zone's data older than this
 # value. Alerts and the mud score use the smoothed values; the raw ones are kept for charts.
 SMOOTH_ALPHA = float(os.environ.get("SMOOTH_ALPHA", "0.2"))   # weight of the newest reading
 SMOOTH_FIELDS = {
-    "zone1": ["levelA_cm", "levelA_pct", "levelC_cm", "levelC_pct", "turbidity_ntu", "ph", "tds_ppm"],
+    "zone1": ["levelA_cm", "levelA_pct", "levelC_cm", "levelC_pct", "turbidity_ntu", "ph", "ec_mscm"],
     "zone2": ["levelB_cm", "levelB_pct"],
 }
+SMOOTH_DIGITS = {"ec_mscm": 3}        # decimals kept in "<field>_s"; the others keep 2
 
 DEFAULT_THRESHOLDS = {
     "flood_level_pct": 70, "blockage_diff_cm": 5,
-    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "tds_ppm": 500,
+    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
     "mud_score_high": 60,
 }
 # Mud risk score points (sum 100). Turbidity measures suspended sediment directly, so it
-# leads; rain is the runoff trigger; TDS and pH only support it (runoff usually dilutes
-# TDS, and pH is not mud-specific). Without high turbidity the score stays at most 50.
-MUD_WEIGHTS = {"turbidity": 50, "rain": 25, "tds": 15, "ph": 10}
+# leads; rain is the runoff trigger; EC and pH only support it (runoff usually dilutes
+# EC, and pH is not mud-specific). Without high turbidity the score stays at most 50.
+MUD_WEIGHTS = {"turbidity": 50, "rain": 25, "ec": 15, "ph": 10}
 
 db = firestore.Client(project=PROJECT_ID)
 lock = threading.Lock()
@@ -62,6 +63,9 @@ def on_thresholds(doc_snapshot, changes, read_time):
     # their DEFAULT_THRESHOLDS value. Applied from the next telemetry reading.
     for doc in doc_snapshot:
         data = doc.to_dict() or {}
+        # Saved before the switch from TDS to EC: TDS ppm = EC uS/cm x 0.5
+        if "ec_mscm" not in data and isinstance(data.get("tds_ppm"), (int, float)):
+            data["ec_mscm"] = data["tds_ppm"] * 2 / 1000
         new = {k: float(data[k]) for k in DEFAULT_THRESHOLDS
                if isinstance(data.get(k), (int, float))}
         with lock:
@@ -189,7 +193,7 @@ def override_ticker():
 # ---------------- Evaluation ----------------
 # Values outside these ranges can't come from a working sensor -> treated as "no reading".
 # turbidity: the firmware caps real mud at 3000 and sends -1 for a fault; pH scale is 0-14.
-VALID_RANGE = {"turbidity_ntu": (0, 3000), "ph": (0, 14), "tds_ppm": (0, 10000)}
+VALID_RANGE = {"turbidity_ntu": (0, 3000), "ph": (0, 14), "ec_mscm": (0, 20)}
 
 def reading(z, key, lo, hi):
     """z[key] as a float, or None when it is missing, not a number, or outside lo..hi."""
@@ -221,7 +225,7 @@ def smooth_readings(zone, record, alpha=SMOOTH_ALPHA):
         else:
             prev[field] = alpha * value + (1 - alpha) * prev[field]
 
-        record[f"{field}_s"] = round(prev[field], 2)
+        record[f"{field}_s"] = round(prev[field], SMOOTH_DIGITS.get(field, 2))
     return record
 
 def evaluate():
@@ -244,36 +248,36 @@ def evaluate():
         else:
             close_alert("FLOOD")
 
-    # 2) Drainage blockage: level difference A-B, or image/IR detection
+    # 2) Drainage blockage: level difference A-B, or image detection
     if z1 or z2:
         diff = None
         if z1 and z2 and z1.get("levelA_cm", -1) >= 0 and z2.get("levelB_cm", -1) >= 0:
             diff = round(z1["levelA_cm"] - z2["levelB_cm"], 1)
-        image = bool(z2.get("image_blocked")) or bool(z1.get("ir_blocked"))
+        image = bool(z2.get("image_blocked"))
         blockage = (diff is not None and diff >= t["blockage_diff_cm"]) or image
         result.update({"level_diff_cm": diff, "blockage": blockage})
         if blockage:
             open_alert("BLOCKAGE", "high" if rain else "medium",
                        {"level_diff_cm": diff, "image_blocked": z2.get("image_blocked"),
-                        "ir_blocked": z1.get("ir_blocked"), "rain": rain})
+                        "rain": rain})
         else:
             close_alert("BLOCKAGE")
 
-    # 3) Mud flood: turbidity / pH / TDS + rain -> risk score
+    # 3) Mud flood: turbidity / pH / EC + rain -> risk score
     if z1:
         # A missing, non-numeric or impossible value (e.g. turbidity -1 = wire off) is None:
         # it adds no points and is not "exceeded", instead of counting as perfect water.
         turb = reading(z1, "turbidity_ntu", *VALID_RANGE["turbidity_ntu"])
         ph = reading(z1, "ph", *VALID_RANGE["ph"])
-        tds = reading(z1, "tds_ppm", *VALID_RANGE["tds_ppm"])
+        ec = reading(z1, "ec_mscm", *VALID_RANGE["ec_mscm"])
         turb_hi = turb is not None and turb > t["turbidity_ntu"]
         ph_bad = ph is not None and (ph < t["ph_min"] or ph > t["ph_max"])
-        tds_hi = tds is not None and tds > t["tds_ppm"]
+        ec_hi = ec is not None and ec > t["ec_mscm"]
         w = MUD_WEIGHTS
-        score = w["turbidity"] * turb_hi + w["ph"] * ph_bad + w["tds"] * tds_hi + w["rain"] * rain
-        exceeded = turb_hi or ph_bad or tds_hi
+        score = w["turbidity"] * turb_hi + w["ph"] * ph_bad + w["ec"] * ec_hi + w["rain"] * rain
+        exceeded = turb_hi or ph_bad or ec_hi
         result.update({"mud_score": score,
-                       "missing": [k for k, v in (("turbidity", turb), ("ph", ph), ("tds", tds))
+                       "missing": [k for k, v in (("turbidity", turb), ("ph", ph), ("ec", ec))
                                    if v is None]})
 
         # For the console: how many Zone 1 containers are over the flood level, and each
@@ -286,11 +290,11 @@ def evaluate():
         result["quality_pct"] = {
             "turbidity": None if turb is None else round(100 * turb / (t["turbidity_ntu"] or 1)),
             "ph": None if ph is None else round(100 * abs(ph - mid) / half),
-            "tds": None if tds is None else round(100 * tds / (t["tds_ppm"] or 1)),
+            "ec": None if ec is None else round(100 * ec / (t["ec_mscm"] or 1)),
         }
         if exceeded and score >= t["mud_score_high"]:
             open_alert("MUD", "high", {"score": score, "turbidity_ntu": turb,
-                                       "ph": ph, "tds_ppm": tds, "rain": rain})
+                                       "ph": ph, "ec_mscm": ec, "rain": rain})
         else:
             close_alert("MUD")
     return result
@@ -308,8 +312,8 @@ def on_connect(client, userdata, flags, reason_code, properties):
 NUM, FLAG = "number", "bool"
 EXPECTED = {
     "levelA_cm": NUM, "levelA_pct": NUM, "levelC_cm": NUM, "levelC_pct": NUM,
-    "levelB_cm": NUM, "turbidity_ntu": NUM, "ph": NUM, "tds_ppm": NUM,
-    "rain": FLAG, "ir_blocked": FLAG, "image_blocked": FLAG,
+    "levelB_cm": NUM, "turbidity_ntu": NUM, "ph": NUM, "ec_mscm": NUM,
+    "rain": FLAG, "image_blocked": FLAG,
 }
 ZONES = ("zone1", "zone2")
 

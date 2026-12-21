@@ -12,6 +12,7 @@ function rainLine(z1) {
 }
 
 // One plain-language line per sensor: what it measured and whether that is past its limit.
+// Container letters in the text are the dashboard ones (CONTAINER_LABELS in config.js).
 // Uses the same rules as evaluate() in vm/subscriber.py. Without thresholds (signed-out
 // visitor) the readings are shown but nothing is marked as past a limit.
 export function sensorLines(type, live, t) {
@@ -26,7 +27,7 @@ export function sensorLines(type, live, t) {
     const limit = t ? ` (flood at ${t.flood_level_pct}%)` : ''
     return [
       {
-        text: `Level sensors: Container A ${pct(a)}, Container C ${pct(c)}${limit}`,
+        text: `Level sensors: Container A ${pct(c)}, Container B ${pct(a)}${limit}`,
         hit: judge(t, a !== null && c !== null && a >= t?.flood_level_pct && c >= t?.flood_level_pct),
       },
       rainLine(z1),
@@ -38,23 +39,20 @@ export function sensorLines(type, live, t) {
     const limit = t ? ` (alert at ${t.blockage_diff_cm} cm)` : ''
     let levels
     if (diff === null || diff === undefined) {
-      levels = { text: 'Level sensors: no A − B reading', hit: null }
+      levels = { text: 'Level sensors: no B − C reading', hit: null }
     } else {
       const over = t && diff >= t.blockage_diff_cm
       levels = {
         text: over
-          ? `Level sensors: upstream A is ${diff.toFixed(1)} cm higher than downstream B${limit}`
-          : `Level sensors: A − B difference ${diff.toFixed(1)} cm${limit}`,
+          ? `Level sensors: upstream B is ${diff.toFixed(1)} cm higher than downstream C${limit}`
+          : `Level sensors: B − C difference ${diff.toFixed(1)} cm${limit}`,
         hit: judge(t, over),
       }
     }
     const camera = z2
       ? { text: `Camera: ${z2.image_blocked ? 'debris seen at drain outlet' : 'outlet clear'}`, hit: !!z2.image_blocked }
       : { text: 'Camera: offline', hit: null }
-    const ir = z1
-      ? { text: `IR sensor: ${z1.ir_blocked ? 'object detected in drain' : 'clear'}`, hit: !!z1.ir_blocked }
-      : { text: 'IR sensor: offline', hit: null }
-    return [levels, camera, ir]
+    return [levels, camera]
   }
 
   // MUD
@@ -65,10 +63,10 @@ export function sensorLines(type, live, t) {
   const quality = (key, v) => (rejected.includes(key) ? null : reading(v))
   const turb = quality('turbidity', z1.turbidity_ntu)
   const ph = quality('ph', z1.ph)
-  const tds = quality('tds', z1.tds_ppm)
+  const ec = quality('ec', z1.ec_mscm)
   const turbHi = turb !== null && turb > t?.turbidity_ntu
   const phBad = ph !== null && (ph < t?.ph_min || ph > t?.ph_max)
-  const tdsHi = tds !== null && tds > t?.tds_ppm
+  const ecHi = ec !== null && ec > t?.ec_mscm
   const phRange = t ? `${fmt(t.ph_min, '', 1)}–${fmt(t.ph_max, '', 1)}` : ''
   return [
     {
@@ -88,10 +86,10 @@ export function sensorLines(type, live, t) {
       hit: judge(t && ph !== null, phBad),
     },
     {
-      text: tds === null
-        ? 'TDS sensor: no reading'
-        : `TDS sensor: ${t ? (tdsHi ? 'high, ' : 'normal, ') : ''}${fmt(tds, 'ppm', 0)}${t ? ` (limit ${t.tds_ppm})` : ''}`,
-      hit: judge(t && tds !== null, tdsHi),
+      text: ec === null
+        ? 'EC sensor: no reading'
+        : `EC sensor: ${t ? (ecHi ? 'high, ' : 'normal, ') : ''}${fmt(ec, 'mS/cm', 2)}${t ? ` (limit ${fmt(t.ec_mscm, '', 2)})` : ''}`,
+      hit: judge(t && ec !== null, ecHi),
     },
     rainLine(z1),
   ]

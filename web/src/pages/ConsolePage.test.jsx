@@ -70,7 +70,7 @@ test('zone 2 offline shows dashes, not numbers', async () => {
   renderConsole()
   await scenario('zone2_offline')
   expect(screen.getAllByText('Offline').length).toBeGreaterThan(0)
-  expect(screen.getByText('A − B: –')).toBeInTheDocument()
+  expect(screen.getByText('B − C: –')).toBeInTheDocument()
   expect(document.body.textContent).not.toContain('NaN')
 })
 
@@ -92,8 +92,8 @@ test('test alarm shows override countdown, then returns to automatic', async () 
   await waitFor(() => expect(screen.getByText('Automatic')).toBeInTheDocument(), { timeout: 8000 })
 }, 10000)
 
-test('water levels tab shows the A − B difference chart', () => {
+test('water levels tab shows the B − C difference chart', () => {
   renderConsole()
   expect(screen.getByText('Water level (cm)')).toBeInTheDocument()
-  expect(screen.getByText('A − B difference (cm)')).toBeInTheDocument()
+  expect(screen.getByText('B − C difference (cm)')).toBeInTheDocument()
 })

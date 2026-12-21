@@ -1347,7 +1347,7 @@ In Firestore console → **Start collection** `config` → document ID `threshol
 | `turbidity_ntu` | 1000 | Above = mud indicator |
 | `ph_min` | 6.0 | Below = mud indicator |
 | `ph_max` | 8.5 | Above = mud indicator |
-| `tds_ppm` | 500 | Above = mud indicator |
+| `ec_mscm` | 1.0 | EC in mS/cm (1.0 = 1000 µS/cm ≈ 500 ppm TDS). Above = mud indicator |
 | `mud_score_high` | 60 | Risk score ≥ this = MUD alert |
 
 (The subscriber also has these as defaults, so this step is optional; FastAPI can edit them later.)
@@ -1360,13 +1360,13 @@ flowchart TD
     B --> F{"levelA% ≥ T AND levelC% ≥ T AND rain?"}
     F -- yes --> F1["FLOOD alert (high)<br/>cmd: alarm=1, barrier=1"]
     B --> K{"levelA − levelB ≥ diff T?"}
-    K -- no --> K2{"image_blocked OR ir_blocked?"}
+    K -- no --> K2{"image_blocked?"}
     K -- yes --> R{"rain?"}
     K2 -- yes --> R
     R -- yes --> K3["BLOCKAGE alert HIGH urgency"]
     R -- no --> K4["BLOCKAGE alert (medium)"]
-    B --> M{"turbidity, pH or TDS exceeds?"}
-    M -- yes --> MS["risk score = turb 50 + rain 25 + TDS 15 + pH 10"]
+    B --> M{"turbidity, pH or EC exceeds?"}
+    M -- yes --> MS["risk score = turb 50 + rain 25 + EC 15 + pH 10"]
     MS --> MH{"score ≥ mud_score_high?"}
     MH -- yes --> M1["MUD alert (high)<br/>cmd: alarm=1, barrier=1"]
     F1 & K3 & K4 & M1 --> W["Write alerts/* + live/state to Firestore"]
@@ -1399,7 +1399,7 @@ STALE_S = 30                          # ignore a zone's data older than this
 
 DEFAULT_THRESHOLDS = {
     "flood_level_pct": 70, "blockage_diff_cm": 5,
-    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "tds_ppm": 500,
+    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
     "mud_score_high": 60,
 }
 
@@ -1484,33 +1484,33 @@ def evaluate():
         else:
             close_alert("FLOOD")
 
-    # 2) Drainage blockage: level difference A-B, or image/IR detection
+    # 2) Drainage blockage: level difference A-B, or image detection
     if z1 or z2:
         diff = None
         if z1 and z2 and z1.get("levelA_cm", -1) >= 0 and z2.get("levelB_cm", -1) >= 0:
             diff = round(z1["levelA_cm"] - z2["levelB_cm"], 1)
-        image = bool(z2.get("image_blocked")) or bool(z1.get("ir_blocked"))
+        image = bool(z2.get("image_blocked"))
         blockage = (diff is not None and diff >= t["blockage_diff_cm"]) or image
         result.update({"level_diff_cm": diff, "blockage": blockage})
         if blockage:
             open_alert("BLOCKAGE", "high" if rain else "medium",
                        {"level_diff_cm": diff, "image_blocked": z2.get("image_blocked"),
-                        "ir_blocked": z1.get("ir_blocked"), "rain": rain})
+                        "rain": rain})
         else:
             close_alert("BLOCKAGE")
 
-    # 3) Mud flood: turbidity / pH / TDS + rain -> risk score
+    # 3) Mud flood: turbidity / pH / EC + rain -> risk score
     if z1:
         turb_hi = z1.get("turbidity_ntu", 0) > t["turbidity_ntu"]
         ph = z1.get("ph", 7)
         ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
-        tds_hi = z1.get("tds_ppm", 0) > t["tds_ppm"]
-        score = 50 * turb_hi + 10 * ph_bad + 15 * tds_hi + 25 * rain
-        exceeded = turb_hi or ph_bad or tds_hi
+        ec_hi = z1.get("ec_mscm", 0) > t["ec_mscm"]
+        score = 50 * turb_hi + 10 * ph_bad + 15 * ec_hi + 25 * rain
+        exceeded = turb_hi or ph_bad or ec_hi
         result.update({"mud_score": score})
         if exceeded and score >= t["mud_score_high"]:
             open_alert("MUD", "high", {"score": score, "turbidity_ntu": z1.get("turbidity_ntu"),
-                                       "ph": ph, "tds_ppm": z1.get("tds_ppm"), "rain": rain})
+                                       "ph": ph, "ec_mscm": z1.get("ec_mscm"), "rain": rain})
         else:
             close_alert("MUD")
     return result
@@ -1691,7 +1691,7 @@ class Thresholds(BaseModel):
     turbidity_ntu: float = Field(1000, ge=0)
     ph_min: float = Field(6.0, ge=0, le=14)
     ph_max: float = Field(8.5, ge=0, le=14)
-    tds_ppm: float = Field(500, ge=0)
+    ec_mscm: float = Field(1.0, ge=0)
     mud_score_high: float = Field(60, ge=0, le=100)
 
 @app.get("/health")
@@ -1734,7 +1734,7 @@ def history(hours: int = 24, limit: int = 500, user=Depends(require_user)):
         out.append({"ts": r["ts"].isoformat(), "levelA_cm": z1.get("levelA_cm"),
                     "levelB_cm": z2.get("levelB_cm"), "levelC_cm": z1.get("levelC_cm"),
                     "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"),
-                    "tds_ppm": z1.get("tds_ppm"), "rain": z1.get("rain")})
+                    "ec_mscm": z1.get("ec_mscm"), "rain": z1.get("rain")})
     return out
 
 @app.get("/alerts/history")
@@ -1868,7 +1868,7 @@ export default function App() {
         <Card title="Container B (downstream)" v={`${z2.levelB_cm ?? "–"} cm (${z2.levelB_pct ?? "–"}%)`} />
         <Card title="Container C (flood zone)" v={`${z1.levelC_cm ?? "–"} cm (${z1.levelC_pct ?? "–"}%)`} />
         <Card title="Rain" v={z1.rain ? "🌧 Raining" : "Dry"} />
-        <Card title="Turbidity / pH / TDS" v={`${z1.turbidity_ntu ?? "–"} NTU · ${z1.ph ?? "–"} · ${z1.tds_ppm ?? "–"} ppm`} />
+        <Card title="Turbidity / pH / EC" v={`${z1.turbidity_ntu ?? "–"} NTU · ${z1.ph ?? "–"} · ${z1.ec_mscm ?? "–"} mS/cm`} />
         <Card title="Mud risk score" v={live?.eval?.mud_score ?? "–"} />
       </section>
 
@@ -2212,7 +2212,7 @@ Do this **after** the final physical arrangement is fixed (sensors taped down).
 | **Max level** | Measure from container bottom to your chosen "overflow" line (keep it ≥ 5 cm below the sensor face). | `MAX_LEVEL_*_CM` |
 | **Turbidity** | Probe in **clean tap water** → read `turbidity_v` → set `TURB_CLEAN_V` to that value. Then stir in soil: voltage should drop and NTU rise. | `TURB_CLEAN_V` |
 | **pH** (DFRobot Gravity pH V2.0, no pots) | pH 7 buffer → set `PH_NEUTRAL_V` = its `ph_v` (≈ 1.50). Then pH 4 buffer → `PH_SLOPE_V = (V_pH4 − V_pH7)/3` (≈ 0.18). Without buffers: assume tap water ≈ pH 7 and set `PH_NEUTRAL_V` = its voltage. | `PH_NEUTRAL_V`, `PH_SLOPE_V` |
-| **EC** | Dip the probe in **1413 µS/cm** calibration buffer (or compare with an EC/TDS pen): `EC_K = 1.413 / reported ec_mscm`. `tds_ppm` is derived as EC µS/cm × 0.5. | `EC_K` |
+| **EC** | Dip the probe in **1413 µS/cm** calibration buffer (or compare with an EC/TDS pen): `EC_K = 1.413 / reported ec_mscm`. The cloud uses `ec_mscm`; `tds_ppm` (EC µS/cm × 0.5) is still sent but not used. | `EC_K` |
 | **Rain sensor** | Turn the comparator potentiometer until D0 LED is **off when dry** and **on with 2–3 sprays**. | hardware pot |
 | **IR sensor** | Turn the potentiometer so it triggers only when the plastic pack is at the outlet. | hardware pot |
 | **Camera ROI** | `--calibrate`, open `reference_roi_preview.jpg`, adjust `ROI`; put the pack in → `image_score` must clearly exceed `BLOCK_SCORE`; remove → well below. | `ROI`, `BLOCK_SCORE` |
@@ -2227,9 +2227,9 @@ Do this **after** the final physical arrangement is fixed (sensors taped down).
 | **S0** | Normal | A, B, C at low level, rain plate dry, clean water | all low; rain=false | Onboard RGB green; no alerts; dashboard "No active alerts" |
 | **S1** | **Flood risk** | Fill **A and C above 70%**, spray the rain plate | `levelA_pct ≥ 70`, `levelC_pct ≥ 70`, `rain=true` | **Buzzer + blinking red onboard RGB + road-block LED on** (local *and* cloud); `FLOOD` alert (high) on dashboard |
 | **S1b** | Local fallback | Same as S1 but **turn off hotspot** | same | Buzzer still sounds (local rule) ✔ shows edge resilience |
-| **S2** | **Drainage blockage** | Put the **plastic pack** at A's outlet, pour water into A | `levelA − levelB ≥ 5 cm`, `image_blocked=true`, `ir_blocked=true` | `BLOCKAGE` alert (**medium**) on dashboard; camera image shows ⚠ |
+| **S2** | **Drainage blockage** | Put the **plastic pack** at A's outlet, pour water into A | `levelA − levelB ≥ 5 cm`, `image_blocked=true` | `BLOCKAGE` alert (**medium**) on dashboard; camera image shows ⚠ |
 | **S2b** | Blockage + rain | S2 + spray rain plate | + `rain=true` | `BLOCKAGE` alert **high urgency** |
-| **S3** | **Mud flood** | Stir **soil/mud** into A (raises turbidity + TDS; a little vinegar or baking soda shifts pH), spray rain | turbidity↑, TDS↑, (pH out of range), rain | `MUD` alert (score ≥ 60) → buzzer + road-block LED |
+| **S3** | **Mud flood** | Stir **soil/mud** into A (raises turbidity + EC; a little vinegar or baking soda shifts pH), spray rain | turbidity↑, EC↑, (pH out of range), rain | `MUD` alert (score ≥ 60) → buzzer + road-block LED |
 | **S4** | Admin cancel | Sign in on PWA → **Cancel** an active alert | — | Alert status `cancelled`; Feather receives `{"alarm":0,…,"mute":1}` → buzzer stops |
 | **S5** | Threshold change | Admin sets `flood_level_pct` to 50 | — | Flood triggers at lower water level, no reflash needed |
 
