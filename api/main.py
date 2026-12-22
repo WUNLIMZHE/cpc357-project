@@ -44,7 +44,7 @@ class Thresholds(BaseModel):
 
     flood_level_pct: float = Field(70, ge=0, le=100)
     blockage_diff_cm: float = Field(1.5, ge=0)
-    turbidity_ntu: float = Field(1000, ge=0)
+    turbidity_ntu: float = Field(100, ge=0)
     ph_min: float = Field(6.0, ge=0, le=14)
     ph_max: float = Field(8.5, ge=0, le=14)
     ec_mscm: float = Field(1.0, ge=0)

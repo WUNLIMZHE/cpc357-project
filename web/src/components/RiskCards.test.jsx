@@ -36,7 +36,7 @@ test('blockage: level difference and camera are marked, IR is not shown', () => 
 test('mud: turbidity, pH, EC and rain are marked', () => {
   const texts = hits(sensorLines('MUD', SCENARIO_DATA.mud, t))
   expect(texts).toContain('Risk score 100 / 100 (alert at 60)')
-  expect(texts).toContain('Turbidity sensor: muddy water, 1500 NTU (limit 1000)')
+  expect(texts).toContain('Turbidity sensor: muddy water, 150 NTU (limit 100)')
   expect(texts).toContain('pH sensor: 5.5, outside 6.0–8.5')
   expect(texts).toContain('EC sensor: high, 1.40 mS/cm (limit 1.00)')
   expect(texts).toContain('Rain sensor: raining')
@@ -50,7 +50,7 @@ test('normal: nothing is marked', () => {
 
 test('without thresholds the readings show but no limits', () => {
   const texts = sensorLines('MUD', SCENARIO_DATA.mud, undefined).map((l) => l.text).join(' ')
-  expect(texts).toContain('1500 NTU')
+  expect(texts).toContain('150 NTU')
   expect(texts).not.toContain('limit')
 })
 

@@ -14,13 +14,13 @@ export const SCENARIO_NAMES = {
 const normalZone1 = {
   levelA_cm: 6.0, levelA_pct: 40, levelC_cm: 5.3, levelC_pct: 35,
   rain: false, ir_blocked: false,
-  turbidity_ntu: 300, ph: 7.1, ec_mscm: 0.44,
+  turbidity_ntu: 30, ph: 7.1, ec_mscm: 0.44,
   local_alarm: false, uptime_s: 3600,
 }
 
 const normalZone2 = { levelB_cm: 5.0, levelB_pct: 33, image_blocked: false, image_score: 0.02 }
 
-// % of limit for turbidity 1000 NTU, pH 6.0–8.5 and EC 1.0 mS/cm (100 = at the limit).
+// % of limit for turbidity 100 NTU, pH 6.0–8.5 and EC 1.0 mS/cm (100 = at the limit).
 const normalQuality = { turbidity: 30, ph: 12, ec: 44 }
 
 const allOff = { alarm: 0, barrier: 0, mute: 0, reason: 'NONE' }
@@ -77,7 +77,7 @@ export const SCENARIO_DATA = {
   },
 
   mud: {
-    zone1: { ...normalZone1, rain: true, turbidity_ntu: 1500, ph: 5.5, ec_mscm: 1.4 },
+    zone1: { ...normalZone1, rain: true, turbidity_ntu: 150, ph: 5.5, ec_mscm: 1.4 },
     zone2: normalZone2,
     eval: {
       flood: false, blockage: false, level_diff_cm: 1.0, mud_score: 100,
@@ -89,7 +89,7 @@ export const SCENARIO_DATA = {
     status: online,
     alerts: [{
       type: 'MUD', severity: 'high',
-      details: { score: 100, turbidity_ntu: 1500, ph: 5.5, ec_mscm: 1.4, rain: true },
+      details: { score: 100, turbidity_ntu: 150, ph: 5.5, ec_mscm: 1.4, rain: true },
     }],
     camera: clearCamera,
   },
