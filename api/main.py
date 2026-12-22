@@ -119,7 +119,7 @@ def clear_control(user=Depends(require_user)):
 
 def history_row(r: dict) -> dict:
     """One readings doc -> the flat row the History charts use (same shape as
-    toRow() in web/src/pages/ConsolePage.jsx). eval holds the subscriber's
+    toRow() in web/src/lib/readings.js). eval holds the subscriber's
     computed values; -1 (no echo) is passed through and becomes a chart gap."""
     z1, z2, ev = r.get("zone1") or {}, r.get("zone2") or {}, r.get("eval") or {}
     q = ev.get("quality_pct") or {}
