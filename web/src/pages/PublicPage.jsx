@@ -43,7 +43,7 @@ export default function PublicPage() {
           <Droplets className="size-6" /> FloodSense — Flood status
           <Button size="sm" variant="secondary" className="ml-auto" asChild>
             {user ? (
-              <Link to="/"><LayoutDashboard /> Operator console</Link>
+              <Link to="/console"><LayoutDashboard /> Operator console</Link>
             ) : (
               <Link to="/login"><LogIn /> Sign in</Link>
             )}

@@ -33,6 +33,7 @@ test('water quality switches to % of limit', async () => {
   render(<SensorCharts rows={[]} />)
   await user.click(screen.getByRole('tab', { name: 'Water quality' }))
   expect(screen.getByText('Turbidity (NTU)')).toBeInTheDocument()
+  expect(screen.getByText('EC (mS/cm)')).toBeInTheDocument()
   await user.click(screen.getByRole('tab', { name: '% view' }))
   expect(screen.getByText('Water quality (% of limit)')).toBeInTheDocument()
   expect(screen.queryByText('Turbidity (NTU)')).not.toBeInTheDocument()

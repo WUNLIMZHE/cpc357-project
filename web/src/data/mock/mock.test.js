@@ -95,7 +95,7 @@ test('history rows include level percentages and A − B difference', async () =
 
 test('every scenario has backend water-quality % of limit', () => {
   for (const data of Object.values(SCENARIO_DATA)) {
-    expect(Object.keys(data.eval.quality_pct).sort()).toEqual(['ph', 'tds', 'turbidity'])
+    expect(Object.keys(data.eval.quality_pct).sort()).toEqual(['ec', 'ph', 'turbidity'])
   }
 })
 
@@ -111,7 +111,7 @@ test('readings and history carry water-quality % of limit', async () => {
   const [row] = await backend.getHistory(1)
   expect(row).toHaveProperty('turbidity_pct')
   expect(row).toHaveProperty('ph_pct')
-  expect(row).toHaveProperty('tds_pct')
+  expect(row).toHaveProperty('ec_pct')
 })
 
 test('smoother adds EMA _s fields like smooth_readings() in the subscriber', () => {

@@ -20,6 +20,19 @@ test('shows the backend share of Zone 1 containers above flood level', () => {
   expect(screen.getByTestId('zone1-over-fill')).toHaveStyle({ width: '50%' })
 })
 
+test('containers read A (flood zone), B (upstream), C (downstream) with their own levels', () => {
+  const live = {
+    zone1: { levelA_pct: 80, levelC_pct: 35 },
+    zone2: { levelB_pct: 20 },
+    status: online,
+  }
+  render(<ZonePanel live={live} />)
+  const tank = (name) => screen.getByText(name).parentElement.parentElement
+  expect(tank('Container A')).toHaveTextContent('35 %Container Aflood zone')
+  expect(tank('Container B')).toHaveTextContent('80 %Container Bupstream drain')
+  expect(tank('Container C')).toHaveTextContent('20 %Container Cdownstream drain')
+})
+
 test('zone 1 offline shows a dash instead of the share', () => {
   const live = {
     zone1: { levelA_pct: 80, levelC_pct: 35 },

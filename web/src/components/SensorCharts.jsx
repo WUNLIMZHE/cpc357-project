@@ -4,7 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { floodLevelCm } from '@/lib/levels'
 
 // rows: [{ ts, levelA_cm, levelB_cm, levelC_cm, levelA_pct, levelB_pct, levelC_pct, level_diff_cm,
-//          turbidity_ntu, ph, tds_ppm, turbidity_pct, ph_pct, tds_pct, mud_score, rain }] — same shape as FastAPI /history.
+//          turbidity_ntu, ph, ec_mscm, turbidity_pct, ph_pct, ec_pct, mud_score, rain }] — same shape as FastAPI /history.
 // Every value, including the % ones, comes from the backend; this file only draws them.
 // A sensor with an EMA-smoothed copy (<key>_s, from vm/subscriber.py) is drawn twice: the
 // smoothed line strong and solid, the raw line thin, dashed and faded behind it.
@@ -52,10 +52,11 @@ function Chart({ title, rows, lines, unit, refs = [], domain, ticks, longRange }
   )
 }
 
+// Names use the dashboard letters, which differ from the data keys (CONTAINER_LABELS in config.js).
 const LEVEL_LINES = [
-  { key: 'levelA', name: 'A (upstream)', color: '#dc2626' },
-  { key: 'levelB', name: 'B (downstream)', color: '#2563eb' },
-  { key: 'levelC', name: 'C (flood zone)', color: '#16a34a' },
+  { key: 'levelC', name: 'A (flood zone)', color: '#16a34a' },
+  { key: 'levelA', name: 'B (upstream)', color: '#dc2626' },
+  { key: 'levelB', name: 'C (downstream)', color: '#2563eb' },
 ]
 
 export default function SensorCharts({ rows = [], thresholds: t, longRange = false }) {
@@ -109,16 +110,16 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               unit=" cm"
               lines={LEVEL_LINES.map((l) => ({ ...l, key: `${l.key}_cm` }))}
               refs={[
-                floodCm.A !== null && { y: floodCm.A, label: 'A flood level', color: '#dc2626' },
-                floodCm.C !== null && { y: floodCm.C, label: 'C flood level', color: '#16a34a', position: 'insideTopLeft' },
+                floodCm.A !== null && { y: floodCm.A, label: 'B flood level', color: '#dc2626' },
+                floodCm.C !== null && { y: floodCm.C, label: 'A flood level', color: '#16a34a', position: 'insideTopLeft' },
               ].filter(Boolean)}
             />
           )}
           <Chart
             {...common}
-            title="A − B difference (cm)"
+            title="B − C difference (cm)"
             unit=" cm"
-            lines={[{ key: 'level_diff_cm', name: 'A − B', color: '#ea580c' }]}
+            lines={[{ key: 'level_diff_cm', name: 'B − C', color: '#ea580c' }]}
             refs={t ? [{ y: t.blockage_diff_cm, label: 'blockage' }] : []}
           />
         </TabsContent>
@@ -132,7 +133,7 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               lines={[
                 { key: 'turbidity_pct', name: 'Turbidity', color: '#92400e' },
                 { key: 'ph_pct', name: 'pH', color: '#7c3aed' },
-                { key: 'tds_pct', name: 'TDS', color: '#0891b2' },
+                { key: 'ec_pct', name: 'EC', color: '#0891b2' },
               ]}
               refs={[{ y: 100, label: 'limit' }]}
             />
@@ -154,10 +155,10 @@ export default function SensorCharts({ rows = [], thresholds: t, longRange = fal
               />
               <Chart
                 {...common}
-                title="TDS (ppm)"
-                unit=" ppm"
-                lines={[{ key: 'tds_ppm', name: 'TDS', color: '#0891b2' }]}
-                refs={t ? [{ y: t.tds_ppm, label: 'limit' }] : []}
+                title="EC (mS/cm)"
+                unit=""
+                lines={[{ key: 'ec_mscm', name: 'EC', color: '#0891b2' }]}
+                refs={t ? [{ y: t.ec_mscm, label: 'limit' }] : []}
               />
             </>
           )}

@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
-import { auth, setScenario } from '@/data'
+import { auth, getThresholds, setScenario } from '@/data'
 import HistoryPage from './HistoryPage'
 import PublicPage from './PublicPage'
 import SettingsPage from './SettingsPage'
@@ -29,7 +29,7 @@ test('public page: flood means Zone 1 evacuate and road closed, no sensor number
   expect(screen.getByTestId('zone2-status')).toHaveTextContent('Safe')
   expect(screen.getByText(/Road closed/)).toBeInTheDocument()
   expect(screen.getByText(/Flash flood risk in Zone 1/)).toBeInTheDocument()
-  expect(document.body.textContent).not.toMatch(/\bcm\b|NTU|ppm/)
+  expect(document.body.textContent).not.toMatch(/\bcm\b|NTU|ppm|mS/)
 })
 
 test('public page: blockage means both zones warning', async () => {
@@ -43,7 +43,7 @@ test('public page: sign in link when signed out, console link when signed in', a
   show(<PublicPage />)
   expect(screen.getByRole('link', { name: /Sign in/ })).toHaveAttribute('href', '/login')
   await act(() => auth.signIn('op@floodsense.test', 'x'))
-  expect(screen.getByRole('link', { name: /Operator console/ })).toHaveAttribute('href', '/')
+  expect(screen.getByRole('link', { name: /Operator console/ })).toHaveAttribute('href', '/console')
 })
 
 test('settings: invalid pH range blocks save', async () => {
@@ -55,6 +55,18 @@ test('settings: invalid pH range blocks save', async () => {
   await user.type(phMin, '9')
   expect(screen.getByText('Must be lower than pH max')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled()
+})
+
+test('settings: EC limit is edited and saved in mS/cm', async () => {
+  const user = userEvent.setup()
+  await act(() => auth.signIn('op@floodsense.test', 'x'))
+  show(<SettingsPage />)
+  const ec = await screen.findByLabelText('EC (mS/cm)')
+  expect(ec).toHaveValue('1')
+  await user.clear(ec)
+  await user.type(ec, '1.25')
+  await user.click(screen.getByRole('button', { name: /Save/ }))
+  await waitFor(async () => expect((await getThresholds()).ec_mscm).toBe(1.25))
 })
 
 test('settings: signed out cannot save', async () => {

@@ -2,18 +2,18 @@ import { Camera } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-// Latest Camera A snapshot and the Raspberry Pi's blockage result.
+// Latest camera snapshot and the Raspberry Pi's blockage result.
 export default function CameraCard({ camera }) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Camera className="size-5" /> Camera A — drain outlet
+          <Camera className="size-5" /> Camera — drain outlet
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-2">
         {camera?.src ? (
-          <img src={camera.src} alt="Container A outlet" className="w-full rounded-md border" />
+          <img src={camera.src} alt="Container B outlet" className="w-full rounded-md border" />
         ) : (
           <div className="flex h-40 items-center justify-center rounded-md bg-slate-100 text-slate-500">No image yet</div>
         )}

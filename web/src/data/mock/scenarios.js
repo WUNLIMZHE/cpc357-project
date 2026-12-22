@@ -14,14 +14,14 @@ export const SCENARIO_NAMES = {
 const normalZone1 = {
   levelA_cm: 6.0, levelA_pct: 40, levelC_cm: 5.3, levelC_pct: 35,
   rain: false, ir_blocked: false,
-  turbidity_ntu: 300, ph: 7.1, tds_ppm: 220,
+  turbidity_ntu: 300, ph: 7.1, ec_mscm: 0.44,
   local_alarm: false, uptime_s: 3600,
 }
 
 const normalZone2 = { levelB_cm: 4.5, levelB_pct: 30, image_blocked: false, image_score: 0.02 }
 
-// % of limit for turbidity 1000 NTU, pH 6.0–8.5 and TDS 500 ppm (100 = at the limit).
-const normalQuality = { turbidity: 30, ph: 12, tds: 44 }
+// % of limit for turbidity 1000 NTU, pH 6.0–8.5 and EC 1.0 mS/cm (100 = at the limit).
+const normalQuality = { turbidity: 30, ph: 12, ec: 44 }
 
 const allOff = { alarm: 0, barrier: 0, mute: 0, reason: 'NONE' }
 const online = { zone1: 'online', zone2: 'online' }
@@ -71,25 +71,25 @@ export const SCENARIO_DATA = {
     status: online,
     alerts: [{
       type: 'BLOCKAGE', severity: 'high',
-      details: { level_diff_cm: 9.0, image_blocked: true, ir_blocked: true, rain: true },
+      details: { level_diff_cm: 9.0, image_blocked: true, rain: true },
     }],
     camera: { src: '/mock/camera-blocked.svg', blocked: true, score: 0.31 },
   },
 
   mud: {
-    zone1: { ...normalZone1, rain: true, turbidity_ntu: 1500, ph: 5.5, tds_ppm: 700 },
+    zone1: { ...normalZone1, rain: true, turbidity_ntu: 1500, ph: 5.5, ec_mscm: 1.4 },
     zone2: normalZone2,
     eval: {
       flood: false, blockage: false, level_diff_cm: 1.5, mud_score: 100,
       zone1_over: { count: 0, total: 2, pct: 0 },
-      quality_pct: { turbidity: 150, ph: 140, tds: 140 },
+      quality_pct: { turbidity: 150, ph: 140, ec: 140 },
     },
     cmd: { alarm: 1, barrier: 1, mute: 0, reason: 'MUD' },
     public: { zone1: 'evacuate', zone2: 'safe', road_closed: true },
     status: online,
     alerts: [{
       type: 'MUD', severity: 'high',
-      details: { score: 100, turbidity_ntu: 1500, ph: 5.5, tds_ppm: 700, rain: true },
+      details: { score: 100, turbidity_ntu: 1500, ph: 5.5, ec_mscm: 1.4, rain: true },
     }],
     camera: clearCamera,
   },

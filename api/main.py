@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from firebase_admin import auth as fb_auth
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PROJECT_ID = os.environ["PROJECT_ID"]
 firebase_admin.initialize_app(options={"projectId": PROJECT_ID})
@@ -33,13 +33,21 @@ def require_user(authorization: str = Header(default="")):
     except Exception:
         raise HTTPException(401, "Invalid or expired token")
 
+def ec_from_tds(tds_ppm):
+    """EC in mS/cm for data saved before the switch from TDS (TDS ppm = EC uS/cm x 0.5)."""
+    return None if tds_ppm is None else round(tds_ppm * 2 / 1000, 3)
+
 class Thresholds(BaseModel):
+    # Refuse unknown fields: an old cached dashboard still sends tds_ppm, and ignoring it
+    # would silently reset the EC limit to the default.
+    model_config = ConfigDict(extra="forbid")
+
     flood_level_pct: float = Field(70, ge=0, le=100)
     blockage_diff_cm: float = Field(5, ge=0)
     turbidity_ntu: float = Field(1000, ge=0)
     ph_min: float = Field(6.0, ge=0, le=14)
     ph_max: float = Field(8.5, ge=0, le=14)
-    tds_ppm: float = Field(500, ge=0)
+    ec_mscm: float = Field(1.0, ge=0)
     mud_score_high: float = Field(60, ge=0, le=100)
 
     @model_validator(mode="after")
@@ -55,7 +63,10 @@ def health():
 @app.get("/thresholds")
 def get_thresholds(user=Depends(require_user)):
     doc = db.collection("config").document("thresholds").get()
-    return doc.to_dict() or Thresholds().model_dump()
+    t = doc.to_dict() or Thresholds().model_dump()
+    if "ec_mscm" not in t and "tds_ppm" in t:
+        t["ec_mscm"] = ec_from_tds(t.pop("tds_ppm"))
+    return t
 
 @app.put("/thresholds")
 def put_thresholds(body: Thresholds, user=Depends(require_user)):
@@ -112,17 +123,21 @@ def history_row(r: dict) -> dict:
     computed values; -1 (no echo) is passed through and becomes a chart gap."""
     z1, z2, ev = r.get("zone1") or {}, r.get("zone2") or {}, r.get("eval") or {}
     q = ev.get("quality_pct") or {}
+    # Older docs lack the EC fields: work them out from the TDS ones
+    ec, ec_s = (z1[k] if k in z1 else ec_from_tds(z1.get(old))
+                for k, old in (("ec_mscm", "tds_ppm"), ("ec_mscm_s", "tds_ppm_s")))
     return {
         "ts": r["ts"].isoformat(),
         "levelA_cm": z1.get("levelA_cm"), "levelB_cm": z2.get("levelB_cm"), "levelC_cm": z1.get("levelC_cm"),
         "levelA_pct": z1.get("levelA_pct"), "levelB_pct": z2.get("levelB_pct"), "levelC_pct": z1.get("levelC_pct"),
         "level_diff_cm": ev.get("level_diff_cm"),
-        "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"), "tds_ppm": z1.get("tds_ppm"),
-        "turbidity_pct": q.get("turbidity"), "ph_pct": q.get("ph"), "tds_pct": q.get("tds"),
+        "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"), "ec_mscm": ec,
+        "turbidity_pct": q.get("turbidity"), "ph_pct": q.get("ph"), "ec_pct": q.get("ec", q.get("tds")),
         "rain": z1.get("rain"), "mud_score": ev.get("mud_score"),
         # EMA-smoothed copies from the subscriber (missing in docs written before smoothing)
+        "ec_mscm_s": ec_s,
         **{f"{k}_s": z.get(f"{k}_s") for z, keys in (
-            (z1, ("levelA_cm", "levelC_cm", "levelA_pct", "levelC_pct", "turbidity_ntu", "ph", "tds_ppm")),
+            (z1, ("levelA_cm", "levelC_cm", "levelA_pct", "levelC_pct", "turbidity_ntu", "ph")),
             (z2, ("levelB_cm", "levelB_pct"))) for k in keys},
     }
 

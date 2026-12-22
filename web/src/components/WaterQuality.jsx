@@ -12,7 +12,7 @@ function Reading({ label, value, limit, warning }) {
   )
 }
 
-// Container A water quality and the backend's mud risk score.
+// Container B (levelA in the data) water quality and the backend's mud risk score.
 export default function WaterQuality({ live, thresholds, alerts = [] }) {
   const offline = !live?.zone1 || live?.status?.zone1 === 'offline'
   // The backend keeps the last telemetry after a device drops, so hide it when offline.
@@ -29,7 +29,7 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
   return (
     <Card className={mudAlert ? 'border-2 border-red-300' : ''}>
       <CardHeader>
-        <CardTitle>Water quality (Container A)</CardTitle>
+        <CardTitle>Water quality (Container B)</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         {offline && <p className="text-sm text-red-600">Zone 1 offline — no current readings</p>}
@@ -38,8 +38,8 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
             warning={noReading('turbidity')} limit={t && `limit ${t.turbidity_ntu} NTU`} />
           <Reading label="pH" value={fmt(value('ph', z1?.ph), '', 2)}
             warning={noReading('ph')} limit={t && `safe ${t.ph_min} – ${t.ph_max}`} />
-          <Reading label="TDS" value={fmt(value('tds', z1?.tds_ppm), 'ppm', 0)}
-            warning={noReading('tds')} limit={t && `limit ${t.tds_ppm} ppm`} />
+          <Reading label="EC" value={fmt(value('ec', z1?.ec_mscm), 'mS/cm', 2)}
+            warning={noReading('ec')} limit={t && `limit ${fmt(t.ec_mscm, 'mS/cm', 2)}`} />
         </div>
 
         <div>

@@ -4,8 +4,8 @@ Web dashboard for **FloodSense**, an IoT system for urban drainage monitoring an
 
 It has two views:
 
-- **Operator console** (`/`): live water levels, rain, debris sensor, water quality, risk status, charts, alerts, the Camera A snapshot and remote control of the buzzer and road barrier.
-- **Public page** (`/public`): plain-language status for residents (Safe / Warning / Evacuate, road open or closed, current warnings).
+- **Operator console** (`/console`, sign-in required): live water levels, rain, water quality, risk status, charts, alerts, the camera snapshot and remote control of the buzzer and road barrier.
+- **Public page** (`/`, no sign-in): plain-language status for residents (Safe / Warning / Evacuate, road open or closed, current warnings).
 
 ## The rule: the frontend only displays
 

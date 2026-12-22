@@ -1,15 +1,19 @@
 // Sample readings so the history charts have something to show offline.
 import { SCENARIO_DATA } from './scenarios'
 
+// Decimals kept for fields that need more than the default; EC in mS/cm is a small number.
+const DIGITS = { ec_mscm: 3 }
+const round = (v, digits) => Math.round(v * 10 ** digits) / 10 ** digits
+
 // Wiggle a number by up to ±2 % so lines don't look flat. Leaves booleans, null and -1 alone.
-export function jitter(value, random = Math.random) {
+export function jitter(value, random = Math.random, digits = 1) {
   if (typeof value !== 'number' || value < 0) return value
-  return Math.round(value * (1 + (random() * 2 - 1) * 0.02) * 10) / 10
+  return round(value * (1 + (random() * 2 - 1) * 0.02), digits)
 }
 
 export function jitterObject(obj, random = Math.random) {
   if (!obj) return obj
-  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, jitter(v, random)]))
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, jitter(v, random, DIGITS[k])]))
 }
 
 // Flat rows in the same shape as FastAPI GET /history.
@@ -19,7 +23,7 @@ export function jitterEval(ev, random = Math.random) {
 }
 
 const SMOOTHED = {
-  zone1: ['levelA_cm', 'levelC_cm', 'levelA_pct', 'levelC_pct', 'turbidity_ntu', 'ph', 'tds_ppm'],
+  zone1: ['levelA_cm', 'levelC_cm', 'levelA_pct', 'levelC_pct', 'turbidity_ntu', 'ph', 'ec_mscm'],
   zone2: ['levelB_cm', 'levelB_pct'],
 }
 
@@ -36,7 +40,7 @@ function smoothZone(prev, zone, fields, alpha) {
       continue
     }
     prev[f] = prev[f] === undefined ? v : alpha * v + (1 - alpha) * prev[f]
-    out[`${f}_s`] = Math.round(prev[f] * 100) / 100
+    out[`${f}_s`] = round(prev[f], DIGITS[f] ?? 2)
   }
   return out
 }
@@ -62,10 +66,10 @@ export function toHistoryRow(ts, zone1, zone2, ev) {
     level_diff_cm: ev?.level_diff_cm ?? null,
     turbidity_pct: ev?.quality_pct?.turbidity ?? null,
     ph_pct: ev?.quality_pct?.ph ?? null,
-    tds_pct: ev?.quality_pct?.tds ?? null,
+    ec_pct: ev?.quality_pct?.ec ?? null,
     turbidity_ntu: zone1?.turbidity_ntu ?? null,
     ph: zone1?.ph ?? null,
-    tds_ppm: zone1?.tds_ppm ?? null,
+    ec_mscm: zone1?.ec_mscm ?? null,
     rain: zone1?.rain ?? null,
     mud_score: ev?.mud_score ?? null,
   }

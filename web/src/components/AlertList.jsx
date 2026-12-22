@@ -4,14 +4,25 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { ALERT_LABELS } from '@/config'
+import { ALERT_LABELS, CONTAINER_LABELS } from '@/config'
 import { cancelAlert } from '@/data'
+import { fmt } from '@/lib/format'
+
+// Still present on alerts saved before the IR sensor was dropped.
+const HIDDEN_DETAILS = ['ir_blocked']
+
+function detailText([key, value]) {
+  if (key === 'ec_mscm') return `EC: ${fmt(value, 'mS/cm', 2)}`
+  const label = key.replace(/^level([ABC])_/, (_, c) => `level${CONTAINER_LABELS[c]}_`).replaceAll('_', ' ')
+  return `${label}: ${value === null ? '–' : String(value)}`
+}
 
 function Details({ details = {} }) {
   return (
     <p className="text-xs text-slate-500">
       {Object.entries(details)
-        .map(([k, v]) => `${k.replaceAll('_', ' ')}: ${v === null ? '–' : String(v)}`)
+        .filter(([k]) => !HIDDEN_DETAILS.includes(k))
+        .map(detailText)
         .join(' · ')}
     </p>
   )

@@ -127,7 +127,7 @@ Still in `evaluate()`, inside the `if z1:` mud block, add water quality as % of 
         result["quality_pct"] = {
             "turbidity": round(100 * z1.get("turbidity_ntu", 0) / t["turbidity_ntu"]),
             "ph": round(100 * abs(ph - mid) / half),
-            "tds": round(100 * z1.get("tds_ppm", 0) / t["tds_ppm"]),
+            "ec": round(100 * z1.get("ec_mscm", 0) / t["ec_mscm"]),
         }
 ```
 
@@ -157,11 +157,11 @@ In FastAPI `GET /history`, return the extra fields:
                     "levelC_pct": z1.get("levelC_pct"), "level_diff_cm": ev.get("level_diff_cm"),
                     "turbidity_pct": ev.get("quality_pct", {}).get("turbidity"),
                     "ph_pct": ev.get("quality_pct", {}).get("ph"),
-                    "tds_pct": ev.get("quality_pct", {}).get("tds"),
+                    "ec_pct": ev.get("quality_pct", {}).get("ec"),
                     "levelA_cm": z1.get("levelA_cm"), "levelB_cm": z2.get("levelB_cm"),
                     "levelC_cm": z1.get("levelC_cm"),
                     "turbidity_ntu": z1.get("turbidity_ntu"), "ph": z1.get("ph"),
-                    "tds_ppm": z1.get("tds_ppm"), "rain": z1.get("rain")})
+                    "ec_mscm": z1.get("ec_mscm"), "rain": z1.get("rain")})
 ```
 
 ## 3. Firestore security rules
