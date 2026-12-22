@@ -27,7 +27,7 @@ const float MAX_LEVEL_A_CM     = 15.0;  // water height considered "100% / overf
 const float MAX_LEVEL_C_CM     = 15.0;
 const float DIV_RATIO          = 1.5;   // (R1+R2)/R2 for 10k/20k divider (turbidity)
 const float PH_DIV_RATIO       = 1.0;   // pH wired direct (Gravity pH V2 output max 3.0 V)
-const float TURB_CLEAN_V       = 3.30;  // turbidity sensor voltage (5V scale) in CLEAN water (measured 3.30 V on this rig)
+const float TURB_CLEAN_V       = 3.07;  // turbidity sensor voltage (5V scale) in CLEAN water (measured 3.07 V on this rig)
 const float TURB_FAULT_V       = 0.20;  // below this (5V scale) = wire off / no power -> no reading (check: unplug signal, read turbidity_v)
 const float PH_NEUTRAL_V       = 1.50;  // pH board output at pH 7 (Gravity pH V2: ~1.50 V; calibrate with pH 7 buffer)
 const float PH_SLOPE_V         = 0.1775; // volts per pH unit (Gravity pH V2 default: pH4 ~2.03 V, pH7 ~1.50 V)

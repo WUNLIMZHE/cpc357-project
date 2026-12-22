@@ -18,7 +18,7 @@ export const THRESHOLD_FIELDS = [
 export const DEFAULT_THRESHOLDS = {
   flood_level_pct: 70,
   blockage_diff_cm: 1.5,
-  turbidity_ntu: 1000,
+  turbidity_ntu: 100,
   ph_min: 6.0,
   ph_max: 8.5,
   ec_mscm: 1.0,
