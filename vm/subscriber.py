@@ -36,9 +36,10 @@ DEFAULT_THRESHOLDS = {
     "mud_score_high": 60,
 }
 # Mud risk score points (sum 100). Turbidity measures suspended sediment directly, so it
-# leads; rain is the runoff trigger; EC and pH only support it (runoff usually dilutes
-# EC, and pH is not mud-specific). Without high turbidity the score stays at most 50.
-MUD_WEIGHTS = {"turbidity": 50, "rain": 25, "ec": 15, "ph": 10}
+# leads; EC and pH only support it (runoff usually dilutes EC, and pH is not mud-specific).
+# Without high turbidity the score stays at most 35. Rain is not scored: it sets the
+# severity of the alert instead (raining = high, dry = medium).
+MUD_WEIGHTS = {"turbidity": 65, "ec": 20, "ph": 15}
 
 db = firestore.Client(project=PROJECT_ID)
 LIVE_STATE = db.collection("live").document("state")   # latest values, shown on the dashboard
@@ -50,6 +51,7 @@ seen = {"zone1": 0.0, "zone2": 0.0}
 active = {}          # alert type -> Firestore doc id
 suppressed = {}      # alert type -> id of the alert an admin cancelled (silenced until the
                      # condition clears; then the doc gets cleared_at, see close_alert)
+severities = {}      # alert type -> "medium" / "high", for active and suppressed alerts
 last_cmd = None
 override = None      # control/override doc from FastAPI /control: {"values", "until", "by"}; until=None = forever
 cmd_lock = threading.Lock()
@@ -83,6 +85,7 @@ def on_cancelled(col_snapshot, changes, read_time):
                 print(f"Alert {data['type']} cancelled by admin")
                 active.pop(data["type"], None)
                 suppressed[data["type"]] = doc.id
+                severities[data["type"]] = data.get("severity", "high")
     publish_commands()
 
 def on_override(doc_snapshot, changes, read_time):
@@ -98,14 +101,29 @@ def on_override(doc_snapshot, changes, read_time):
 # ---------------- Alert helpers ----------------
 def open_alert(a_type, severity, details):
     if a_type in active or a_type in suppressed:
-        return
+        # Already open or cancelled: only medium -> high matters. It is never lowered while
+        # the condition lasts (mud can keep moving after the rain stops).
+        if severity != "high" or severities.get(a_type) != "medium":
+            return
+        severities[a_type] = "high"
+        if a_type in active:
+            ALERTS.document(active[a_type]).update(
+                {"severity": "high", "details": details,
+                 "escalated_at": firestore.SERVER_TIMESTAMP})
+            print(f"ALERT ESCALATED {a_type} (high): {details}")
+            return
+        # The admin cancelled the medium alert, not this one: open a new high alert
+        ALERTS.document(suppressed.pop(a_type)).update(
+            {"cleared_at": firestore.SERVER_TIMESTAMP})
     ref = ALERTS.document()
     ref.set({"type": a_type, "severity": severity, "status": "active", "details": details,
              "created_at": firestore.SERVER_TIMESTAMP})
     active[a_type] = ref.id
+    severities[a_type] = severity
     print(f"ALERT OPEN {a_type} ({severity}): {details}")
 
 def close_alert(a_type):
+    severities.pop(a_type, None)
     cancelled_id = suppressed.pop(a_type, None)   # condition cleared -> allow future alerts
     if cancelled_id:
         # Record it, so a restart knows this cancellation is over (see restore_alerts)
@@ -127,6 +145,7 @@ def restore_alerts():
         a_type = (doc.to_dict() or {}).get("type")
         if a_type and a_type not in active:
             active[a_type] = doc.id
+            severities[a_type] = doc.to_dict().get("severity", "high")
             print(f"Restored active alert {a_type} ({doc.id})")
         else:
             doc.reference.update({"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP,
@@ -141,6 +160,7 @@ def restore_alerts():
         a_type = data.get("type")
         if a_type and "cleared_at" not in data and a_type not in active:
             suppressed[a_type] = doc.id
+            severities[a_type] = data.get("severity", "high")
             print(f"Restored cancelled alert {a_type} ({doc.id}): stays silenced until it clears")
 
 def active_override():
@@ -150,10 +170,15 @@ def active_override():
         return override
     return None
 
+def danger_types(types):
+    """The given alert types that need the siren and road block: FLOOD or MUD at high
+    severity. A medium MUD (muddy water, no rain) is a warning on the dashboard only."""
+    return sorted(t for t in types if t in ("FLOOD", "MUD") and severities.get(t) == "high")
+
 def public_status(cmd):
     """Plain-language status for the residents' page (live/state.public)."""
-    zone1 = "evacuate" if ("FLOOD" in active or "MUD" in active) else \
-            "warning" if "BLOCKAGE" in active else "safe"
+    zone1 = "evacuate" if danger_types(active) else \
+            "warning" if ("BLOCKAGE" in active or "MUD" in active) else "safe"
     zone2 = "warning" if "BLOCKAGE" in active else "safe"
     return {"zone1": zone1, "zone2": zone2, "road_closed": bool(cmd["barrier"])}
 
@@ -162,10 +187,10 @@ def publish_commands():
     A manual override from the dashboard replaces the automatic values until it expires."""
     global last_cmd
     with lock:
-        danger = ("FLOOD" in active) or ("MUD" in active)
-        reason = ",".join(sorted(t for t in active if t in ("FLOOD", "MUD"))) or "NONE"
-        muted = bool(suppressed.keys() & {"FLOOD", "MUD"}) and not danger
-        cmd = {"alarm": int(danger), "barrier": int(danger), "mute": int(muted), "reason": reason}
+        danger = danger_types(active)
+        reason = ",".join(danger) or "NONE"
+        muted = bool(danger_types(suppressed)) and not danger
+        cmd = {"alarm": int(bool(danger)), "barrier": int(bool(danger)), "mute": int(muted), "reason": reason}
         manual = active_override()
         if manual:
             cmd.update({k: int(v) for k, v in manual.get("values", {}).items()
@@ -264,19 +289,19 @@ def evaluate():
         else:
             close_alert("BLOCKAGE")
 
-    # 3) Mud flood: turbidity / pH / EC + rain -> risk score
+    # 3) Mud flood: turbidity / pH / EC -> risk score; rain -> severity
     if z1:
         # A missing, non-numeric or impossible value (e.g. turbidity -1 = wire off) is None:
         # it adds no points and is not "exceeded", instead of counting as perfect water.
         turb = reading(z1, "turbidity_ntu", *VALID_RANGE["turbidity_ntu"])
         ph = reading(z1, "ph", *VALID_RANGE["ph"])
         ec = reading(z1, "ec_mscm", *VALID_RANGE["ec_mscm"])
-        turb_hi = turb is not None and turb > t["turbidity_ntu"]
+        turb_high = turb is not None and turb > t["turbidity_ntu"]
         ph_bad = ph is not None and (ph < t["ph_min"] or ph > t["ph_max"])
-        ec_hi = ec is not None and ec > t["ec_mscm"]
+        ec_high = ec is not None and ec > t["ec_mscm"]
         w = MUD_WEIGHTS
-        score = w["turbidity"] * turb_hi + w["ph"] * ph_bad + w["ec"] * ec_hi + w["rain"] * rain
-        exceeded = turb_hi or ph_bad or ec_hi
+        score = w["turbidity"] * turb_high + w["ph"] * ph_bad + w["ec"] * ec_high
+        exceeded = turb_high or ph_bad or ec_high
         result.update({"mud_score": score,
                        "missing": [k for k, v in (("turbidity", turb), ("ph", ph), ("ec", ec))
                                    if v is None]})
@@ -294,8 +319,9 @@ def evaluate():
             "ec": None if ec is None else round(100 * ec / (t["ec_mscm"] or 1)),
         }
         if exceeded and score >= t["mud_score_high"]:
-            open_alert("MUD", "high", {"score": score, "turbidity_ntu": turb,
-                                       "ph": ph, "ec_mscm": ec, "rain": rain})
+            open_alert("MUD", "high" if rain else "medium",
+                       {"score": score, "turbidity_ntu": turb,
+                        "ph": ph, "ec_mscm": ec, "rain": rain})
         else:
             close_alert("MUD")
     return result

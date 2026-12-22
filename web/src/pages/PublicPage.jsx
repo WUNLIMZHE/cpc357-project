@@ -73,7 +73,7 @@ export default function PublicPage() {
               <CardContent className="space-y-3">
                 {alerts.length === 0 && <p className="text-green-700">No warnings right now.</p>}
                 {alerts.map((a) => (
-                  <div key={a.id} className="rounded-lg border-l-4 border-red-500 bg-red-50 p-3">
+                  <div key={a.id} className={`rounded-lg border-l-4 p-3 ${a.severity === 'high' ? 'border-red-500 bg-red-50' : 'border-amber-500 bg-amber-50'}`}>
                     <p className="font-medium">{PUBLIC_MESSAGES[a.type] ?? 'Flood warning in your area.'}</p>
                     <p className="text-sm text-slate-600">
                       Issued {a.created_at ? new Date(a.created_at).toLocaleTimeString() : ''}

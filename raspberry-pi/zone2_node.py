@@ -8,7 +8,7 @@ FloodSense - Zone 2 node (Raspberry Pi 4)
 
 Publishes (same topics/fields the VM subscriber and the dashboard already use):
   floodsense/zone2/telemetry  every 5 s   {"levelB_cm", "levelB_pct", "image_blocked", "image_score", ...}
-  floodsense/zone2/snapshot   every 30 s  {"image_b64", "blocked", "score"}
+  floodsense/zone2/snapshot   every 30 s and when "blocked" changes  {"image_b64", "blocked", "score"}
   floodsense/zone2/status     online / offline (retained, LWT)
 Listens:
   floodsense/zone2/cmd        {"capture":1} -> send a snapshot now
@@ -20,8 +20,11 @@ Blockage detection:
   3. score >= BLOCK_PROB for CONSECUTIVE frames  -> locally "blocked".
   4. If Gemini is configured, it checks the outlet crop (ROI) when the local result is "blocked"
      or borderline (score >= BORDERLINE_PROB). Gemini "clear" overrules a local "blocked"
-     (e.g. a hand or shadow), Gemini "blocked" confirms it. If Gemini fails or isn't
-     configured, the local result is used.
+     (e.g. a shadow), Gemini "blocked" confirms it. If Gemini fails, can't tell or isn't
+     configured, the local result is used. A "clear" given before the local result became
+     "blocked" is dropped (the object may have arrived after that photo).
+  5. score >= CONFIDENT_PROB for CONSECUTIVE frames -> "blocked" whatever Gemini says,
+     until the score falls below BLOCK_PROB.
 
 Configuration comes from environment variables, normally the file pi.env next to this
 script (systemd loads it with EnvironmentFile=, and this script also reads it when run by hand).
@@ -29,11 +32,13 @@ See pi.env.example.
 
 Usage:
   python3 zone2_node.py --calibrate   # save roi_preview.jpg to check the Gemini crop (ROI)
+  python3 zone2_node.py --example clear     # save an example photo for Gemini (empty container)
+  python3 zone2_node.py --example blocked   # same, with an object in the container
   python3 zone2_node.py --once        # one reading printed, no MQTT (bench test)
   python3 zone2_node.py               # run (what the systemd service does)
   python3 zone2_node.py --no-ai       # run without Gemini
 """
-import argparse, base64, json, os, sys, threading, time
+import argparse, base64, glob, json, os, sys, threading, time
 
 import cv2
 import paho.mqtt.client as mqtt
@@ -89,15 +94,24 @@ ROI = tuple(int(v) for v in env("ROI", "200,180,240,200").split(","))  # x,y,w,h
 MODEL_PATH = env("BLOCKAGE_MODEL", os.path.join(HERE, "blockage_mobilenet.tflite"))
 BLOCK_PROB = float(env("BLOCK_PROB", "0.5"))            # model probability => blocked
 BORDERLINE_PROB = float(env("BORDERLINE_PROB", "0.3"))  # at or above => "unsure" -> ask Gemini
+CONFIDENT_PROB = float(env("CONFIDENT_PROB", "0.7"))    # at or above => Gemini can't overrule
 CONSECUTIVE = 2
 
 GEMINI_MODEL = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_MIN_INTERVAL_S = int(env("GEMINI_MIN_INTERVAL_S", "60"))  # at most one call per minute
+EXAMPLES_DIR = os.path.join(HERE, "examples")  # clear_*.jpg / blocked_*.jpg, sent to Gemini with each photo
+MAX_EXAMPLES = 3                               # per class (the newest ones)
 GEMINI_PROMPT = (
-    "This photo shows the outlet of a small water container used as a model storm drain. "
-    "The outlet leads into a pipe. Is the outlet blocked or obstructed by debris, a plastic "
-    "bag/pack or any object? Ignore water colour, reflections and lighting changes. "
-    'Answer with JSON only: {"blocked": true|false, "reason": "<max 12 words>"}'
+    "This photo looks down into a small plain white or grey plastic container of water. It is a "
+    "scale model of a storm drain, so do not expect to see a real drain, outlet or pipe. "
+    "When clear, only the plain container and water are visible. "
+    "blocked = true if any foreign object is in the container, floating, partly or fully under "
+    "water, e.g. a plastic bag or packet (often transparent, with creases, shiny edges, printing "
+    "or symbols), leaves or rubbish, even if it fills the whole photo. "
+    "blocked = false if there is only the empty container or water. "
+    "Ignore water colour, reflections, small light spots, shadows, the container's own walls and "
+    "edges, and cables at the edge of the photo. Use null if you cannot tell. "
+    'Answer with JSON only: {"blocked": true|false|null, "reason": "<max 12 words>"}'
 )
 
 
@@ -196,6 +210,26 @@ def outlet_crop(frame, pad=40):
     return frame[max(0, y - pad):min(H, y + h + pad), max(0, x - pad):min(W, x + w + pad)]
 
 
+# ---------------- Example photos for Gemini ----------------
+def save_example(label):
+    """Save the current outlet crop as examples/<label>_<time>.jpg."""
+    os.makedirs(EXAMPLES_DIR, exist_ok=True)
+    path = os.path.join(EXAMPLES_DIR, f"{label}_{time.strftime('%Y%m%d_%H%M%S')}.jpg")
+    with open(path, "wb") as f:
+        f.write(jpeg(outlet_crop(capture()), 85))
+    print(f"Saved {path}")
+
+
+def load_examples():
+    """[(label, jpeg bytes)] from EXAMPLES_DIR; empty when there are none."""
+    examples = []
+    for label in ("clear", "blocked"):
+        for path in sorted(glob.glob(os.path.join(EXAMPLES_DIR, f"{label}_*.jpg")))[-MAX_EXAMPLES:]:
+            with open(path, "rb") as f:
+                examples.append((label, f.read()))
+    return examples
+
+
 # ---------------- Gemini second opinion ----------------
 class GeminiChecker:
     """Wraps google-genai. Disabled (returns None) when the SDK or credentials are missing.
@@ -204,6 +238,7 @@ class GeminiChecker:
 
     def __init__(self, enabled):
         self.client = None
+        self.examples = []
         self.last_call = 0.0
         self.last = {"blocked": None, "reason": None}
         if not enabled:
@@ -217,26 +252,39 @@ class GeminiChecker:
             from google.genai import types
             self.types = types
             self.client = genai.Client(http_options=types.HttpOptions(timeout=15000))
-            print(f"Gemini: enabled, model {GEMINI_MODEL}")
+            self.examples = load_examples()
+            print(f"Gemini: enabled, model {GEMINI_MODEL}, {len(self.examples)} example photos")
         except Exception as e:  # noqa: BLE001 - any SDK/credential problem -> run without AI
             print(f"Gemini: unavailable ({e}) -> local detection only")
 
+    def contents(self, frame):
+        """Prompt, then the labelled example photos (if any), then the photo to judge."""
+        def image(data):
+            return self.types.Part.from_bytes(data=data, mime_type="image/jpeg")
+
+        parts = [GEMINI_PROMPT]
+        for label, data in self.examples:
+            parts += [f"Example photo, blocked = {'true' if label == 'blocked' else 'false'}:", image(data)]
+        return parts + ["Photo to judge (answer for this one only):", image(jpeg(outlet_crop(frame), 85))]
+
     def check(self, frame):
-        """Returns True/False, or None when skipped (rate limit) or failed."""
+        """Returns True/False, "unsure" if Gemini can't tell, or None when skipped (rate limit) or failed."""
         if self.client is None or time.time() - self.last_call < GEMINI_MIN_INTERVAL_S:
             return None
         self.last_call = time.time()
         try:
             resp = self.client.models.generate_content(
                 model=GEMINI_MODEL,
-                contents=[self.types.Part.from_bytes(data=jpeg(outlet_crop(frame), 85), mime_type="image/jpeg"),
-                          GEMINI_PROMPT],
+                contents=self.contents(frame),
                 config=self.types.GenerateContentConfig(response_mime_type="application/json", temperature=0),
             )
             data = json.loads(resp.text)
-            self.last = {"blocked": bool(data.get("blocked")), "reason": str(data.get("reason", ""))[:100]}
+            answer = data.get("blocked")
+            if not isinstance(answer, bool):
+                answer = None                   # null or unexpected value -> can't tell
+            self.last = {"blocked": answer, "reason": str(data.get("reason", ""))[:100]}
             print(f"Gemini: {self.last}")
-            return self.last["blocked"]
+            return "unsure" if answer is None else answer
         except Exception as e:  # noqa: BLE001 - network, quota, bad JSON...
             print(f"Gemini error: {e}")
             return None
@@ -292,7 +340,10 @@ class BlockageDetector:
     def __init__(self, gemini):
         self.gemini = gemini
         self.model = self.load_model()
-        self.hits = 0
+        self.hits = 0                   # frames in a row >= BLOCK_PROB
+        self.confident_hits = 0         # frames in a row >= CONFIDENT_PROB
+        self.confident = False          # model is sure -> Gemini can't overrule
+        self.was_local = False
         self.ai = None                  # last Gemini verdict for the current event
 
     @staticmethod
@@ -312,14 +363,26 @@ class BlockageDetector:
         local = self.hits >= CONSECUTIVE
         unsure = not local and score >= BORDERLINE_PROB
 
+        self.confident_hits = self.confident_hits + 1 if score >= CONFIDENT_PROB else 0
+        if self.confident_hits >= CONSECUTIVE:
+            self.confident = True
+        elif score < BLOCK_PROB:
+            self.confident = False
+
+        if local and not self.was_local and self.ai is False:
+            self.ai = None                          # "clear" was about an earlier scene -> forget it
+        self.was_local = local
+
         if local or unsure:
             verdict = self.gemini.check(frame)      # rate-limited, None = no new answer
             if verdict is not None:
-                self.ai = verdict
+                self.ai = None if verdict == "unsure" else verdict
         else:
             self.ai = None                          # scene back to normal -> forget old verdict
 
-        if self.ai is None:
+        if self.confident:
+            blocked = True                          # model is sure -> AI can't overrule
+        elif self.ai is None:
             blocked = local                         # no AI opinion -> trust local detection
         else:
             blocked = self.ai                       # AI confirms, overrules, or catches borderline
@@ -330,6 +393,7 @@ class BlockageDetector:
 def main():
     ap = argparse.ArgumentParser(description="FloodSense Zone 2 node")
     ap.add_argument("--calibrate", action="store_true", help="save roi_preview.jpg to check the Gemini crop")
+    ap.add_argument("--example", choices=["clear", "blocked"], help="save an example photo for Gemini")
     ap.add_argument("--once", action="store_true", help="print one reading, no MQTT")
     ap.add_argument("--no-ai", action="store_true", help="never call Gemini")
     args = ap.parse_args()
@@ -337,6 +401,10 @@ def main():
     start_camera()
     if args.calibrate:
         calibrate(); picam2.stop()
+        return
+
+    if args.example:
+        save_example(args.example); picam2.stop()
         return
 
     us = Ultrasonic()
@@ -356,7 +424,7 @@ def main():
     client.loop_start()
     print(f"Zone 2 node running -> {MQTT_SERVER}:{MQTT_PORT}")
 
-    last_snap = 0.0
+    last_snap, last_blocked = 0.0, None
     try:
         while True:
             t0 = time.time()
@@ -372,11 +440,13 @@ def main():
             client.publish(T_TELEMETRY, json.dumps(payload))
             print(payload)
 
-            if force_snap or time.time() - last_snap >= SNAPSHOT_EVERY_S:
+            # also send when the decision flips, so the dashboard photo never shows an outdated result
+            changed = img["image_blocked"] != last_blocked
+            if force_snap or changed or time.time() - last_snap >= SNAPSHOT_EVERY_S:
                 client.publish(T_SNAPSHOT, json.dumps(
                     {"device": "rpi-zone2", "blocked": img["image_blocked"], "score": img["image_score"],
                      "image_b64": thumbnail_b64(frame)}))
-                last_snap = time.time()
+                last_snap, last_blocked = time.time(), img["image_blocked"]
 
             time.sleep(max(0.0, TELEMETRY_EVERY_S - (time.time() - t0)))
     except KeyboardInterrupt:

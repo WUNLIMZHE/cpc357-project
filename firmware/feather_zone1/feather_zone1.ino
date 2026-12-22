@@ -14,7 +14,6 @@ const int BUZZER_PIN    = 39;  // right row 13 (j13) -> bb3 f2, EXTERNAL buzzer 
 const int LED_PIN       = 47;  // right row 10 (j10) -> j23 -> 220R -> LED, road-block indicator
 // RGB_BUILTIN (GPIO46, onboard RGB LED) is predefined by the board package
 const int EC_PIN        = 6;   // A2  (left row 7)  ADC1, Gravity EC Meter K=1 V2 (3.3V powered, no divider)
-const int IR_PIN        = 5;   // A3  (left row 8)  IR obstacle OUT
 const int rainPin       = 4;   // A4  (left row 9)  Rain sensor D0 (same as lab)
 const int TURBIDITY_PIN = 7;   // A5  (left row 10) ADC1, via 10k/20k divider
 const int PH_PIN        = 8;   // MO  (left row 12) ADC1, Gravity pH V2 signal DIRECT (0-3.0 V, no divider)
@@ -63,7 +62,7 @@ const char* MQTT_CMD_TOPIC    = "floodsense/zone1/cmd";      // [FloodSense]
 const char* MQTT_STATUS_TOPIC = "floodsense/zone1/status";   // [FloodSense] LWT
 const unsigned long PUBLISH_INTERVAL_MS = 5000;
 
-char buffer[512] = "";   // Message buffer (bigger than lab: JSON payload)
+char buffer[512] = "";   // Message buffer (JSON payload)
 WiFiClientSecure espClient;   // TLS: encrypts the traffic and checks the broker's certificate
 PubSubClient client(espClient);
 
@@ -176,8 +175,6 @@ float ecMsCm(float v, float tempC = WATER_TEMP_C) {   // DFRobot Gravity EC (K=1
   return rawEC * EC_K / (1.0f + 0.0185f * (tempC - 25.0f));
 }
 
-float tdsFromEc(float ecMs) { return ecMs * 1000.0f * 0.5f; }   // TDS ppm ~ EC uS/cm x 0.5
-
 // ---------------- [FloodSense] Actuators ----------------
 int buzzerState = -1;                                // -1 = unknown, forces the first write
 void buzzer(bool on) {
@@ -212,7 +209,7 @@ void updateActuators() {
     if (barrierOn) rgb(255, 80, 0);   // amber = road blocked, alarm silenced
     else           rgb(0, 60, 0);     // green = normal
   }
-  digitalWrite(LED_PIN, barrierOn ? HIGH : LOW);          // [FloodSense] road-block LED (was servo)
+  digitalWrite(LED_PIN, barrierOn ? HIGH : LOW);          // road-block LED
 }
 
 void setup() {
@@ -221,12 +218,11 @@ void setup() {
   // Set the sensor and pin mode
   pinMode(VP_EN_PIN, OUTPUT); digitalWrite(VP_EN_PIN, HIGH);
   pinMode(rainPin, INPUT);
-  pinMode(IR_PIN, INPUT);
   pinMode(TRIG_A, OUTPUT); pinMode(ECHO_A, INPUT);
   pinMode(TRIG_C, OUTPUT); pinMode(ECHO_C, INPUT);
   analogReadResolution(12);
 
-  // [FloodSense] Actuators: road-block LED + external buzzer (replace the lab servo)
+  // Actuators: road-block LED + external buzzer
   pinMode(LED_PIN, OUTPUT);    digitalWrite(LED_PIN, LOW);
   pinMode(BUZZER_PIN, OUTPUT); buzzer(false);
 
@@ -265,8 +261,7 @@ void loop() {
   float pctA = levelA < 0 ? -1 : levelA / MAX_LEVEL_A_CM * 100.0f;
   float pctC = levelC < 0 ? -1 : levelC / MAX_LEVEL_C_CM * 100.0f;
 
-  int rainState  = !digitalRead(rainPin);        // inverse LOW/HIGH for clarity (same as lab)
-  int irBlocked  = !digitalRead(IR_PIN);         // LOW = object detected
+  int rainState  = !digitalRead(rainPin);        // inverse LOW/HIGH for clarity
 
   float turbV = readVolts(TURBIDITY_PIN) * DIV_RATIO;
   float phV   = readVolts(PH_PIN) * PH_DIV_RATIO;
@@ -274,28 +269,27 @@ void loop() {
   float ntu   = turbidityNTU(turbV);
   float ph    = phValue(phV);
   float ec    = ecMsCm(ecV);
-  float tds   = tdsFromEc(ec);                  // [FloodSense] cloud still uses tds_ppm
 
-  // [FloodSense] Local fallback rule (flowchart: "Both water levels exceed threshold AND is raining?")
+  // Local fallback rule ("Both water levels exceed threshold AND is raining?)
   localFlood = rainState == HIGH && pctA >= LOCAL_FLOOD_PCT && pctC >= LOCAL_FLOOD_PCT;
 
   // ---- Publish the data to MQTT (JSON) ----
   snprintf(buffer, sizeof(buffer),
     "{\"device\":\"feather-zone1\",\"levelA_cm\":%.1f,\"levelA_pct\":%.0f,"
-    "\"levelC_cm\":%.1f,\"levelC_pct\":%.0f,\"rain\":%s,\"ir_blocked\":%s,"
+    "\"levelC_cm\":%.1f,\"levelC_pct\":%.0f,\"rain\":%s,"
     "\"turbidity_v\":%.2f,\"turbidity_ntu\":%.0f,\"ph_v\":%.2f,\"ph\":%.2f,"
-    "\"ec_mscm\":%.3f,\"tds_ppm\":%.0f,\"local_alarm\":%s,\"uptime_s\":%lu}",
+    "\"ec_mscm\":%.3f,\"local_alarm\":%s,\"uptime_s\":%lu}",
     levelA, pctA, levelC, pctC,
-    rainState ? "true" : "false", irBlocked ? "true" : "false",
-    turbV, ntu, phV, ph, ec, tds, localFlood ? "true" : "false", millis() / 1000);
+    rainState ? "true" : "false",
+    turbV, ntu, phV, ph, ec, localFlood ? "true" : "false", millis() / 1000);
 
   // Human-readable line for the Serial Monitor only (not published). The raw
   // distances show why a level reads 0 or -1 (no echo, or sensor too close/far).
   Serial.printf("[A] dist %.1f cm -> level %.1f cm (%.0f%%) | [C] dist %.1f cm -> level %.1f cm (%.0f%%) | "
-                "rain %s | IR %s | turb %.2f V = %.0f NTU | pH %.2f V = %.2f | EC %.2f V = %.3f mS/cm (%.0f ppm)\n",
+                "rain %s | turb %.2f V = %.0f NTU | pH %.2f V = %.2f | EC %.2f V = %.3f mS/cm\n",
                 dA, levelA, pctA, dC, levelC, pctC,
-                rainState ? "WET" : "dry", irBlocked ? "BLOCKED" : "clear",
-                turbV, ntu, phV, ph, ecV, ec, tds);
+                rainState ? "WET" : "dry",
+                turbV, ntu, phV, ph, ecV, ec);
   Serial.println(buffer);
   if (client.connected()) {
     if (!client.publish(MQTT_TOPIC, buffer)) {
