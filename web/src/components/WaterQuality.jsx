@@ -1,5 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { fmt } from '@/lib/format'
+import { isRejected, onlineZone } from '@/lib/live'
 
 function Reading({ label, value, limit, warning }) {
   return (
@@ -14,17 +15,14 @@ function Reading({ label, value, limit, warning }) {
 
 // Container B (levelA in the data) water quality and the backend's mud risk score.
 export default function WaterQuality({ live, thresholds, alerts = [] }) {
-  const offline = !live?.zone1 || live?.status?.zone1 === 'offline'
-  // The backend keeps the last telemetry after a device drops, so hide it when offline.
-  const z1 = offline ? null : live.zone1
+  const z1 = onlineZone(live, 'zone1')
+  const offline = !z1
   const t = thresholds
   const score = live?.eval?.mud_score
   const mudAlert = alerts.some((a) => a.type === 'MUD')
-  // The backend lists readings it rejected (missing or impossible, e.g. pH 15.4 from a
-  // loose wire) in eval.missing. Show "–" for those; Firestore keeps the raw value.
-  const rejected = live?.eval?.missing ?? []
-  const value = (key, v) => (rejected.includes(key) ? null : v)
-  const noReading = (key) => rejected.includes(key) && z1 ? 'no valid reading' : null
+  // Readings the backend rejected are shown as "–".
+  const value = (key, v) => (isRejected(live, key) ? null : v)
+  const noReading = (key) => (z1 && isRejected(live, key) ? 'no valid reading' : null)
 
   return (
     <Card className={mudAlert ? 'border-2 border-red-300' : ''}>

@@ -2,6 +2,7 @@ import { ArrowRight, CloudRain, Sun } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { fmt } from "@/lib/format";
+import { onlineZone } from "@/lib/live";
 
 // A container drawn as a tank whose fill height is the backend's level percentage.
 function Tank({ label, note, pct, cm, offline }) {
@@ -57,10 +58,11 @@ function ZoneOverBar({ over, offline, thresholds }) {
 }
 
 export default function ZonePanel({ live, thresholds }) {
+  // The last readings, even when offline: the rain badge keeps showing its last value.
   const z1 = live?.zone1;
   const z2 = live?.zone2;
-  const z1Offline = !z1 || live?.status?.zone1 === "offline";
-  const z2Offline = !z2 || live?.status?.zone2 === "offline";
+  const z1Offline = !onlineZone(live, "zone1");
+  const z2Offline = !onlineZone(live, "zone2");
   const diff = live?.eval?.level_diff_cm;
   // Not fmt(): the B − C difference can be negative.
   const diffText = diff == null ? "–" : `${diff.toFixed(1)} cm`;

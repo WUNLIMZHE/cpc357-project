@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
+import FormField from '@/components/FormField'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { THRESHOLD_FIELDS } from '@/config'
 import { getThresholds, saveThresholds } from '@/data'
 import { useAuth } from '@/hooks/useAuth'
@@ -63,17 +62,15 @@ export default function SettingsPage() {
       <CardContent>
         <form onSubmit={save} className="space-y-4" noValidate>
           {THRESHOLD_FIELDS.map(({ key, label, unit }) => (
-            <div key={key} className="space-y-1.5">
-              <Label htmlFor={key}>{label}{unit ? ` (${unit})` : ''}</Label>
-              <Input
-                id={key}
-                inputMode="decimal"
-                value={form[key] ?? ''}
-                onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-                aria-invalid={!!errors[key]}
-              />
-              {errors[key] && <p className="text-sm text-red-600">{errors[key]}</p>}
-            </div>
+            <FormField
+              key={key}
+              id={key}
+              label={unit ? `${label} (${unit})` : label}
+              inputMode="decimal"
+              value={form[key] ?? ''}
+              onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+              error={errors[key]}
+            />
           ))}
           <Button type="submit" disabled={hasErrors || saving}>
             {saving ? 'Saving…' : 'Save thresholds'}

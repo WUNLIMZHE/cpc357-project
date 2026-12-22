@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { BellOff, CircleCheck } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
+import SeverityBadge from '@/components/SeverityBadge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ALERT_LABELS, CONTAINER_LABELS } from '@/config'
@@ -63,7 +63,7 @@ export default function AlertList({ alerts = [], canAct }) {
               <div>
                 <p className="font-semibold">
                   {ALERT_LABELS[a.type] ?? a.type}{' '}
-                  <Badge variant={a.severity === 'high' ? 'destructive' : 'secondary'}>{a.severity}</Badge>
+                  <SeverityBadge severity={a.severity} />
                 </p>
                 <p className="text-xs text-slate-600">
                   since {a.created_at ? new Date(a.created_at).toLocaleTimeString() : '–'}

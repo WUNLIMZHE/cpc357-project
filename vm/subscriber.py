@@ -41,6 +41,8 @@ DEFAULT_THRESHOLDS = {
 MUD_WEIGHTS = {"turbidity": 50, "rain": 25, "ec": 15, "ph": 10}
 
 db = firestore.Client(project=PROJECT_ID)
+LIVE_STATE = db.collection("live").document("state")   # latest values, shown on the dashboard
+ALERTS = db.collection("alerts")
 lock = threading.Lock()
 thresholds = dict(DEFAULT_THRESHOLDS)
 state = {"zone1": {}, "zone2": {}, "status": {}}
@@ -97,7 +99,7 @@ def on_override(doc_snapshot, changes, read_time):
 def open_alert(a_type, severity, details):
     if a_type in active or a_type in suppressed:
         return
-    ref = db.collection("alerts").document()
+    ref = ALERTS.document()
     ref.set({"type": a_type, "severity": severity, "status": "active", "details": details,
              "created_at": firestore.SERVER_TIMESTAMP})
     active[a_type] = ref.id
@@ -107,11 +109,10 @@ def close_alert(a_type):
     cancelled_id = suppressed.pop(a_type, None)   # condition cleared -> allow future alerts
     if cancelled_id:
         # Record it, so a restart knows this cancellation is over (see restore_alerts)
-        db.collection("alerts").document(cancelled_id).update(
-            {"cleared_at": firestore.SERVER_TIMESTAMP})
+        ALERTS.document(cancelled_id).update({"cleared_at": firestore.SERVER_TIMESTAMP})
     doc_id = active.pop(a_type, None)
     if doc_id:
-        db.collection("alerts").document(doc_id).update(
+        ALERTS.document(doc_id).update(
             {"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP})
         print(f"ALERT RESOLVED {a_type}")
 
@@ -119,7 +120,7 @@ def restore_alerts():
     """Pick up alerts left open by the previous run (the VM restarts on every deploy).
     Without this, a restart forgets them: they stay 'active' forever and a duplicate is
     opened. Keep the newest per type; resolve older duplicates from past restarts."""
-    docs = db.collection("alerts").where(filter=FieldFilter("status", "==", "active")).get()
+    docs = ALERTS.where(filter=FieldFilter("status", "==", "active")).get()
     newest_first = sorted(docs, key=lambda d: (d.to_dict() or {}).get("created_at") or now(),
                           reverse=True)
     for doc in newest_first:
@@ -134,7 +135,7 @@ def restore_alerts():
 
     # Alerts an admin cancelled whose condition hasn't cleared yet (no cleared_at): keep
     # them silenced, or the restart would open a new alert and sound the alarm again.
-    cancelled = db.collection("alerts").where(filter=FieldFilter("status", "==", "cancelled")).get()
+    cancelled = ALERTS.where(filter=FieldFilter("status", "==", "cancelled")).get()
     for doc in cancelled:
         data = doc.to_dict() or {}
         a_type = data.get("type")
@@ -178,7 +179,7 @@ def publish_commands():
     client.publish("floodsense/zone1/cmd", json.dumps(cmd, separators=(",", ":")),
                    qos=1, retain=True)
     # Show the change on the dashboard right away, not only at the next telemetry write
-    db.collection("live").document("state").set({"cmd": cmd, "public": public}, merge=True)
+    LIVE_STATE.set({"cmd": cmd, "public": public}, merge=True)
     print("Command ->", cmd)
 
 def override_ticker():
@@ -351,7 +352,7 @@ def handle_message(message):
             return
         with lock:
             state["status"][zone] = payload
-        db.collection("live").document("state").set({"status": state["status"]}, merge=True)
+        LIVE_STATE.set({"status": state["status"]}, merge=True)
         return
     if kind not in ("telemetry", "snapshot"):
         return                                   # cmd (our own output) or unknown kinds
@@ -384,13 +385,12 @@ def handle_message(message):
 
     t = time.time()
     with cmd_lock:
-        cmd = last_cmd
+        cmd = last_cmd                           # always set: publish_commands() just ran
     doc = {"zone1": state["zone1"], "zone2": state["zone2"], "eval": result,
-           "active_alerts": list(active.keys()), "updated_at": firestore.SERVER_TIMESTAMP}
-    if cmd:
-        doc.update({"cmd": cmd, "public": public_status(cmd)})
+           "active_alerts": list(active.keys()), "updated_at": firestore.SERVER_TIMESTAMP,
+           "cmd": cmd, "public": public_status(cmd)}
     if t - last_live >= LIVE_WRITE_EVERY_S:
-        db.collection("live").document("state").set(doc, merge=True)
+        LIVE_STATE.set(doc, merge=True)
         last_live = t
     if t - last_hist >= HISTORY_EVERY_S:
         hist = {**doc, "ts": now()}
@@ -416,7 +416,7 @@ restore_alerts()     # before any telemetry is evaluated
 
 # Firestore live listeners (registered after the MQTT client exists, since they publish commands)
 db.collection("config").document("thresholds").on_snapshot(on_thresholds)
-db.collection("alerts").where(filter=FieldFilter("status", "==", "cancelled")).on_snapshot(on_cancelled)
+ALERTS.where(filter=FieldFilter("status", "==", "cancelled")).on_snapshot(on_cancelled)
 db.collection("control").document("override").on_snapshot(on_override)
 threading.Thread(target=override_ticker, daemon=True).start()
 

@@ -1,8 +1,7 @@
 // Plain-language sensor lines for the console risk cards.
-import { fmt } from '@/lib/format'
+import { chartValue as reading, fmt } from '@/lib/format'
+import { isRejected, onlineZone } from '@/lib/live'
 
-// A sensor reading, or null when there is none (missing or -1 = no echo).
-const reading = (v) => (v === null || v === undefined || v < 0 ? null : v)
 const pct = (v) => (reading(v) === null ? 'no reading' : `${Math.round(v)}% full`)
 // hit: true = this sensor is past its limit, false = normal, null = unknown (no thresholds).
 const judge = (known, past) => (known ? past : null)
@@ -16,8 +15,8 @@ function rainLine(z1) {
 // Uses the same rules as evaluate() in vm/subscriber.py. Without thresholds (signed-out
 // visitor) the readings are shown but nothing is marked as past a limit.
 export function sensorLines(type, live, t) {
-  const z1 = live?.zone1 && live?.status?.zone1 !== 'offline' ? live.zone1 : null
-  const z2 = live?.zone2 && live?.status?.zone2 !== 'offline' ? live.zone2 : null
+  const z1 = onlineZone(live, 'zone1')
+  const z2 = onlineZone(live, 'zone2')
   const offline1 = { text: 'Zone 1 offline — no current readings', hit: null }
 
   if (type === 'FLOOD') {
@@ -58,9 +57,7 @@ export function sensorLines(type, live, t) {
   // MUD
   if (!z1) return [offline1]
   const score = live?.eval?.mud_score
-  // The backend lists readings it rejected as impossible (e.g. pH 15.4 from a loose wire).
-  const rejected = live?.eval?.missing ?? []
-  const quality = (key, v) => (rejected.includes(key) ? null : reading(v))
+  const quality = (key, v) => (isRejected(live, key) ? null : reading(v))
   const turb = quality('turbidity', z1.turbidity_ntu)
   const ph = quality('ph', z1.ph)
   const ec = quality('ec', z1.ec_mscm)
