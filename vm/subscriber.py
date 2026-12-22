@@ -32,7 +32,7 @@ SMOOTH_DIGITS = {"ec_mscm": 3}        # decimals kept in "<field>_s"; the others
 
 DEFAULT_THRESHOLDS = {
     "flood_level_pct": 70, "blockage_diff_cm": 5,
-    "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
+    "turbidity_ntu": 100, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
     "mud_score_high": 60,
 }
 # Mud risk score points (sum 100). Turbidity measures suspended sediment directly, so it
