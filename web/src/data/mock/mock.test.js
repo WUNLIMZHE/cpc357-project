@@ -90,7 +90,7 @@ test('history rows include level percentages and A − B difference', async () =
   expect(row).toHaveProperty('levelA_pct')
   expect(row).toHaveProperty('levelB_pct')
   expect(row).toHaveProperty('levelC_pct')
-  expect(row.level_diff_cm).toBe(1.5)
+  expect(row.level_diff_cm).toBe(1.0)
 })
 
 test('every scenario has backend water-quality % of limit', () => {

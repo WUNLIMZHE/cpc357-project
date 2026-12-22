@@ -70,7 +70,8 @@ test('zone 2 offline shows dashes, not numbers', async () => {
   renderConsole()
   await scenario('zone2_offline')
   expect(screen.getAllByText('Offline').length).toBeGreaterThan(0)
-  expect(screen.getByText('B − C: –')).toBeInTheDocument()
+  expect(screen.getByText('current: –')).toBeInTheDocument()
+  expect(screen.getByText('smoothed: –')).toBeInTheDocument()
   expect(document.body.textContent).not.toContain('NaN')
 })
 

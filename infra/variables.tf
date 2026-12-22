@@ -43,13 +43,19 @@ variable "mqtt_allowed_cidrs" {
 
 # --- Web ----------------------------------------------------------------------
 variable "allowed_origins" {
-  description = "Comma-separated CORS origins for the API. Empty = your Firebase Hosting site."
+  description = "Comma-separated CORS origins for the API. Empty = your Firebase Hosting sites."
   type        = string
   default     = ""
 }
 
+variable "app_site_id" {
+  description = "Hosting site that serves the PWA (becomes <id>.web.app). Must match the site and redirect in firebase.json."
+  type        = string
+  default     = "floodsense-live"
+}
+
 variable "hosting_site_id" {
-  description = "Firebase Hosting site ID (becomes <id>.web.app). Empty = project ID."
+  description = "Default Hosting site ID; only redirects to app_site_id. Empty = project ID."
   type        = string
   default     = ""
 }

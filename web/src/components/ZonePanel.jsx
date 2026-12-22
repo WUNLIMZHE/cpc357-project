@@ -5,7 +5,7 @@ import { fmt } from "@/lib/format";
 import { onlineZone } from "@/lib/live";
 
 // A container drawn as a tank whose fill height is the backend's level percentage.
-function Tank({ label, note, pct, cm, offline }) {
+function Tank({ label, note, pct, cm, smoothedCm, offline }) {
   const fill = offline || pct == null || pct < 0 ? 0 : Math.min(pct, 100);
   return (
     <div
@@ -23,7 +23,14 @@ function Tank({ label, note, pct, cm, offline }) {
       <div className="text-center">
         <p className="font-semibold">{label}</p>
         <p className="text-xs text-slate-500">{note}</p>
-        <p className="text-sm">{offline ? "Offline" : fmt(cm, "cm")}</p>
+        {offline ? (
+          <p className="text-sm">Offline</p>
+        ) : (
+          <div className="text-sm whitespace-nowrap">
+            <p>{`current: ${fmt(cm, "cm")}`}</p>
+            <p>{`smoothed: ${fmt(smoothedCm, "cm")}`}</p>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -57,15 +64,21 @@ function ZoneOverBar({ over, offline, thresholds }) {
   );
 }
 
+// Not fmt(): the B − C difference can be negative.
+const diffText = (diff) => (diff == null ? "–" : `${diff.toFixed(1)} cm`);
+
 export default function ZonePanel({ live, thresholds }) {
   // The last readings, even when offline: the rain badge keeps showing its last value.
   const z1 = live?.zone1;
   const z2 = live?.zone2;
   const z1Offline = !onlineZone(live, "zone1");
   const z2Offline = !onlineZone(live, "zone2");
-  const diff = live?.eval?.level_diff_cm;
-  // Not fmt(): the B − C difference can be negative.
-  const diffText = diff == null ? "–" : `${diff.toFixed(1)} cm`;
+  // The backend compares the smoothed levels, and that difference is what triggers the alert.
+  const smoothedDiff = live?.eval?.level_diff_cm;
+  // The current difference comes from the raw levels shown under the tanks (-1 = no echo).
+  const hasLevels =
+    !z1Offline && !z2Offline && z1?.levelA_cm >= 0 && z2?.levelB_cm >= 0;
+  const currentDiff = hasLevels ? z1.levelA_cm - z2.levelB_cm : null;
 
   return (
     <Card>
@@ -83,6 +96,7 @@ export default function ZonePanel({ live, thresholds }) {
               note="flood zone"
               pct={z1?.levelC_pct}
               cm={z1?.levelC_cm}
+              smoothedCm={z1?.levelC_cm_s}
               offline={z1Offline}
             />
             <Tank
@@ -90,6 +104,7 @@ export default function ZonePanel({ live, thresholds }) {
               note="upstream drain"
               pct={z1?.levelA_pct}
               cm={z1?.levelA_cm}
+              smoothedCm={z1?.levelA_cm_s}
               offline={z1Offline}
             />
           </div>
@@ -109,8 +124,10 @@ export default function ZonePanel({ live, thresholds }) {
         <div className="flex flex-col items-center gap-1 pb-16 text-sm text-slate-600">
           <ArrowRight className="size-8 text-slate-400" />
           <span>pipe B → C</span>
+          <span className="font-semibold text-slate-800">B − C</span>
+          <span>{`current: ${diffText(currentDiff)}`}</span>
           <span className="font-semibold text-slate-800">
-            B − C: {diffText}
+            {`smoothed: ${diffText(smoothedDiff)}`}
           </span>
           {thresholds && (
             <span className="text-xs">
@@ -128,6 +145,7 @@ export default function ZonePanel({ live, thresholds }) {
             note="downstream drain"
             pct={z2?.levelB_pct}
             cm={z2?.levelB_cm}
+            smoothedCm={z2?.levelB_cm_s}
             offline={z2Offline}
           />
         </div>

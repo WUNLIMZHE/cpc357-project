@@ -31,7 +31,7 @@ SMOOTH_FIELDS = {
 SMOOTH_DIGITS = {"ec_mscm": 3}        # decimals kept in "<field>_s"; the others keep 2
 
 DEFAULT_THRESHOLDS = {
-    "flood_level_pct": 70, "blockage_diff_cm": 5,
+    "flood_level_pct": 70, "blockage_diff_cm": 1.5,
     "turbidity_ntu": 100, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
     "mud_score_high": 60,
 }
