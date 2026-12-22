@@ -15,7 +15,7 @@ output "api_image_repo" {
 
 output "hosting_url" {
   description = "React PWA URL (after `firebase deploy --only hosting`)"
-  value       = google_firebase_hosting_site.default.default_url
+  value       = google_firebase_hosting_site.app.default_url
 }
 
 # Not secret (it ships in the browser bundle), but the provider marks api_key

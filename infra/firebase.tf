@@ -9,15 +9,18 @@ locals {
   hosting_site_id = var.hosting_site_id != "" ? var.hosting_site_id : var.project_id
 
   hosting_domains = distinct([
+    "${var.app_site_id}.web.app",
+    "${var.app_site_id}.firebaseapp.com",
     "${local.hosting_site_id}.web.app",
     "${local.hosting_site_id}.firebaseapp.com",
     "${var.project_id}.web.app",
     "${var.project_id}.firebaseapp.com",
   ])
 
-  # CORS for the API: your Hosting site unless you override it
+  # CORS for the API: your Hosting sites unless you override it. The old address stays
+  # allowed so browsers still running a cached copy of the PWA from it keep working.
   allowed_origins = var.allowed_origins != "" ? var.allowed_origins : join(",", [
-    for d in slice(local.hosting_domains, 0, 2) : "https://${d}"
+    for d in local.hosting_domains : "https://${d}"
   ])
 }
 
@@ -41,12 +44,20 @@ data "google_firebase_web_app_config" "dashboard" {
   web_app_id = google_firebase_web_app.dashboard.app_id
 }
 
-# Firebase Hosting site (the React build is uploaded later with `firebase deploy`)
+# The project's default Hosting site. It only redirects to the app site below
+# (see firebase.json). Changing its site_id would replace it, so leave it alone.
 resource "google_firebase_hosting_site" "default" {
   provider = google-beta
   project  = google_firebase_project.default.project
   site_id  = local.hosting_site_id
   app_id   = google_firebase_web_app.dashboard.app_id
+}
+
+# The site that serves the PWA (the React build is uploaded later with `firebase deploy`)
+resource "google_firebase_hosting_site" "app" {
+  provider = google-beta
+  project  = google_firebase_project.default.project
+  site_id  = var.app_site_id
 }
 
 # -----------------------------------------------------------------------------
