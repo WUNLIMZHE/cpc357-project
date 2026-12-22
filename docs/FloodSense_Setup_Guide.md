@@ -1343,7 +1343,7 @@ In Firestore console → **Start collection** `config` → document ID `threshol
 | Field | Value | Meaning |
 |---|---|---|
 | `flood_level_pct` | 70 | A **and** C above this + rain = FLOOD |
-| `blockage_diff_cm` | 5 | A level − B level above this = BLOCKAGE |
+| `blockage_diff_cm` | 1.5 | A level − B level above this = BLOCKAGE |
 | `turbidity_ntu` | 1000 | Above = mud indicator |
 | `ph_min` | 6.0 | Below = mud indicator |
 | `ph_max` | 8.5 | Above = mud indicator |
@@ -1402,7 +1402,7 @@ HISTORY_EVERY_S = 30
 STALE_S = 30                          # ignore a zone's data older than this
 
 DEFAULT_THRESHOLDS = {
-    "flood_level_pct": 70, "blockage_diff_cm": 5,
+    "flood_level_pct": 70, "blockage_diff_cm": 1.5,
     "turbidity_ntu": 1000, "ph_min": 6.0, "ph_max": 8.5, "ec_mscm": 1.0,
     "mud_score_high": 60,
 }
@@ -1713,7 +1713,7 @@ def require_user(authorization: str = Header(default="")):
 
 class Thresholds(BaseModel):
     flood_level_pct: float = Field(70, ge=0, le=100)
-    blockage_diff_cm: float = Field(5, ge=0)
+    blockage_diff_cm: float = Field(1.5, ge=0)
     turbidity_ntu: float = Field(1000, ge=0)
     ph_min: float = Field(6.0, ge=0, le=14)
     ph_max: float = Field(8.5, ge=0, le=14)

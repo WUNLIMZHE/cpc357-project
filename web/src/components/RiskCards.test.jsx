@@ -27,7 +27,7 @@ test('flood: data C is labelled Container A and data A is labelled Container B',
 test('blockage: level difference and camera are marked, IR is not shown', () => {
   const lines = sensorLines('BLOCKAGE', SCENARIO_DATA.blockage, t)
   expect(hits(lines)).toEqual([
-    'Level sensors: upstream B is 9.0 cm higher than downstream C (alert at 5 cm)',
+    'Level sensors: upstream B is 9.0 cm higher than downstream C (alert at 1.5 cm)',
     'Camera: debris seen at drain outlet',
   ])
   expect(lines.some((l) => l.text.includes('IR'))).toBe(false)

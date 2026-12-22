@@ -18,7 +18,7 @@ const normalZone1 = {
   local_alarm: false, uptime_s: 3600,
 }
 
-const normalZone2 = { levelB_cm: 4.5, levelB_pct: 30, image_blocked: false, image_score: 0.02 }
+const normalZone2 = { levelB_cm: 5.0, levelB_pct: 33, image_blocked: false, image_score: 0.02 }
 
 // % of limit for turbidity 1000 NTU, pH 6.0–8.5 and EC 1.0 mS/cm (100 = at the limit).
 const normalQuality = { turbidity: 30, ph: 12, ec: 44 }
@@ -32,7 +32,7 @@ export const SCENARIO_DATA = {
     zone1: normalZone1,
     zone2: normalZone2,
     eval: {
-      flood: false, blockage: false, level_diff_cm: 1.5, mud_score: 0,
+      flood: false, blockage: false, level_diff_cm: 1.0, mud_score: 0,
       zone1_over: { count: 0, total: 2, pct: 0 },
       quality_pct: normalQuality,
     },
@@ -80,7 +80,7 @@ export const SCENARIO_DATA = {
     zone1: { ...normalZone1, rain: true, turbidity_ntu: 1500, ph: 5.5, ec_mscm: 1.4 },
     zone2: normalZone2,
     eval: {
-      flood: false, blockage: false, level_diff_cm: 1.5, mud_score: 100,
+      flood: false, blockage: false, level_diff_cm: 1.0, mud_score: 100,
       zone1_over: { count: 0, total: 2, pct: 0 },
       quality_pct: { turbidity: 150, ph: 140, ec: 140 },
     },
