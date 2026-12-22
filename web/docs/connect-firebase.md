@@ -39,20 +39,20 @@ db.collection("live").document("state").set({"cmd": cmd}, merge=True)
 **The public status.** Write `live/state.public` from the active alerts. The dashboard's public page shows exactly this.
 
 - Zone 1:
-  - `"evacuate"` if FLOOD or MUD is active
-  - otherwise `"warning"` if BLOCKAGE is active
+  - `"evacuate"` if FLOOD or MUD is active with severity `"high"`
+  - otherwise `"warning"` if BLOCKAGE or MUD is active
   - otherwise `"safe"`
 - Zone 2:
-  - `"warning"` if BLOCKAGE is active with severity `"high"`
+  - `"warning"` if BLOCKAGE is active (medium or high)
   - otherwise `"safe"`
 - `road_closed`: `cmd["barrier"] == 1`
 
 ```python
 def public_status(cmd):
     types = set(active)                         # active alert types
-    blockage_high = "BLOCKAGE" in active_severity and active_severity["BLOCKAGE"] == "high"
-    zone1 = "evacuate" if types & {"FLOOD", "MUD"} else "warning" if "BLOCKAGE" in types else "safe"
-    zone2 = "warning" if blockage_high else "safe"
+    danger = any(active_severity.get(t) == "high" for t in types & {"FLOOD", "MUD"})
+    zone1 = "evacuate" if danger else "warning" if types & {"BLOCKAGE", "MUD"} else "safe"
+    zone2 = "warning" if "BLOCKAGE" in types else "safe"
     return {"zone1": zone1, "zone2": zone2, "road_closed": cmd["barrier"] == 1}
 ```
 

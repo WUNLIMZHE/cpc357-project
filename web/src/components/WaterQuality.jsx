@@ -19,13 +19,13 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
   const offline = !z1
   const t = thresholds
   const score = live?.eval?.mud_score
-  const mudAlert = alerts.some((a) => a.type === 'MUD')
+  const mudSeverity = alerts.find((a) => a.type === 'MUD')?.severity
   // Readings the backend rejected are shown as "–".
   const value = (key, v) => (isRejected(live, key) ? null : v)
   const noReading = (key) => (z1 && isRejected(live, key) ? 'no valid reading' : null)
 
   return (
-    <Card className={mudAlert ? 'border-2 border-red-300' : ''}>
+    <Card className={mudSeverity ? `border-2 ${mudSeverity === 'high' ? 'border-red-300' : 'border-amber-300'}` : ''}>
       <CardHeader>
         <CardTitle>Water quality (Container B)</CardTitle>
       </CardHeader>
@@ -47,7 +47,7 @@ export default function WaterQuality({ live, thresholds, alerts = [] }) {
           </div>
           <div className="relative h-3 rounded-full bg-slate-200">
             <div
-              className={`h-3 rounded-full transition-all ${mudAlert ? 'bg-red-500' : 'bg-amber-400'}`}
+              className={`h-3 rounded-full transition-all ${mudSeverity === 'high' ? 'bg-red-500' : 'bg-amber-400'}`}
               style={{ width: `${score ?? 0}%` }}
             />
             {t && (

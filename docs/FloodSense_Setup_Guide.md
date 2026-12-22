@@ -1348,7 +1348,7 @@ In Firestore console → **Start collection** `config` → document ID `threshol
 | `ph_min` | 6.0 | Below = mud indicator |
 | `ph_max` | 8.5 | Above = mud indicator |
 | `ec_mscm` | 1.0 | EC in mS/cm (1.0 = 1000 µS/cm ≈ 500 ppm TDS). Above = mud indicator |
-| `mud_score_high` | 60 | Risk score ≥ this = MUD alert |
+| `mud_score_high` | 60 | Risk score ≥ this = MUD alert (high if raining, else medium) |
 
 (The subscriber also has these as defaults, so this step is optional; FastAPI can edit them later.)
 
@@ -1366,13 +1366,17 @@ flowchart TD
     R -- yes --> K3["BLOCKAGE alert HIGH urgency"]
     R -- no --> K4["BLOCKAGE alert (medium)"]
     B --> M{"turbidity, pH or EC exceeds?"}
-    M -- yes --> MS["risk score = turb 50 + rain 25 + EC 15 + pH 10"]
+    M -- yes --> MS["risk score = turb 65 + EC 20 + pH 15"]
     MS --> MH{"score ≥ mud_score_high?"}
-    MH -- yes --> M1["MUD alert (high)<br/>cmd: alarm=1, barrier=1"]
-    F1 & K3 & K4 & M1 --> W["Write alerts/* + live/state to Firestore"]
+    MH -- yes --> MR{"rain?"}
+    MR -- yes --> M1["MUD alert (high)<br/>cmd: alarm=1, barrier=1"]
+    MR -- no --> M2["MUD alert (medium)<br/>warning only"]
+    F1 & K3 & K4 & M1 & M2 --> W["Write alerts/* + live/state to Firestore"]
 ```
 
 An alert is **opened once** (no duplicates) while its condition is true. It is **auto-resolved** when the condition clears. If an admin **cancels** it (via FastAPI), the subscriber sees the change through a Firestore listener, silences the devices, and suppresses that alert until the condition clears.
+
+If rain starts while a **medium** BLOCKAGE or MUD alert is open, it is **raised to high**; if the medium alert had been cancelled, a new high alert opens. A high alert is not lowered when the rain stops: it stays high until its condition clears.
 
 ### 9.6 `subscriber.py`
 
@@ -1410,6 +1414,7 @@ state = {"zone1": {}, "zone2": {}, "status": {}}
 seen = {"zone1": 0.0, "zone2": 0.0}
 active = {}          # alert type -> Firestore doc id
 suppressed = set()   # alert types cancelled by admin (until condition clears)
+severities = {}      # alert type -> "medium" / "high", for active and suppressed alerts
 last_cmd = None
 last_live = last_hist = 0.0
 
@@ -1432,19 +1437,34 @@ def on_cancelled(col_snapshot, changes, read_time):
                 print(f"Alert {data['type']} cancelled by admin")
                 active.pop(data["type"], None)
                 suppressed.add(data["type"])
+                severities[data["type"]] = data.get("severity", "high")
     publish_commands()
 
 # ---------------- Alert helpers ----------------
 def open_alert(a_type, severity, details):
     if a_type in active or a_type in suppressed:
-        return
+        # Already open or cancelled: only medium -> high matters. It is never lowered while
+        # the condition lasts (mud can keep moving after the rain stops).
+        if severity != "high" or severities.get(a_type) != "medium":
+            return
+        severities[a_type] = "high"
+        if a_type in active:
+            db.collection("alerts").document(active[a_type]).update(
+                {"severity": "high", "details": details,
+                 "escalated_at": firestore.SERVER_TIMESTAMP})
+            print(f"ALERT ESCALATED {a_type} (high): {details}")
+            return
+        # The admin cancelled the medium alert, not this one: open a new high alert
+        suppressed.discard(a_type)
     ref = db.collection("alerts").document()
     ref.set({"type": a_type, "severity": severity, "status": "active", "details": details,
              "created_at": firestore.SERVER_TIMESTAMP})
     active[a_type] = ref.id
+    severities[a_type] = severity
     print(f"ALERT OPEN {a_type} ({severity}): {details}")
 
 def close_alert(a_type):
+    severities.pop(a_type, None)
     suppressed.discard(a_type)               # condition cleared -> allow future alerts
     doc_id = active.pop(a_type, None)
     if doc_id:
@@ -1452,14 +1472,19 @@ def close_alert(a_type):
             {"status": "resolved", "resolved_at": firestore.SERVER_TIMESTAMP})
         print(f"ALERT RESOLVED {a_type}")
 
+def danger_types(types):
+    """The given alert types that need the siren and road block: FLOOD or MUD at high
+    severity. A medium MUD (muddy water, no rain) is a warning on the dashboard only."""
+    return sorted(t for t in types if t in ("FLOOD", "MUD") and severities.get(t) == "high")
+
 def publish_commands():
     """Send actuator state to the Feather (retained, compact JSON for simple parsing)."""
     global last_cmd
     with lock:
-        danger = ("FLOOD" in active) or ("MUD" in active)
-        reason = ",".join(sorted(t for t in active if t in ("FLOOD", "MUD"))) or "NONE"
-        muted = bool(suppressed & {"FLOOD", "MUD"}) and not danger
-    cmd = {"alarm": int(danger), "barrier": int(danger), "mute": int(muted), "reason": reason}
+        danger = danger_types(active)
+        reason = ",".join(danger) or "NONE"
+        muted = bool(danger_types(suppressed)) and not danger
+    cmd = {"alarm": int(bool(danger)), "barrier": int(bool(danger)), "mute": int(muted), "reason": reason}
     if cmd != last_cmd:
         client.publish("floodsense/zone1/cmd", json.dumps(cmd, separators=(",", ":")),
                        qos=1, retain=True)
@@ -1499,18 +1524,19 @@ def evaluate():
         else:
             close_alert("BLOCKAGE")
 
-    # 3) Mud flood: turbidity / pH / EC + rain -> risk score
+    # 3) Mud flood: turbidity / pH / EC -> risk score; rain -> severity
     if z1:
         turb_hi = z1.get("turbidity_ntu", 0) > t["turbidity_ntu"]
         ph = z1.get("ph", 7)
         ph_bad = ph < t["ph_min"] or ph > t["ph_max"]
         ec_hi = z1.get("ec_mscm", 0) > t["ec_mscm"]
-        score = 50 * turb_hi + 10 * ph_bad + 15 * ec_hi + 25 * rain
+        score = 65 * turb_hi + 15 * ph_bad + 20 * ec_hi
         exceeded = turb_hi or ph_bad or ec_hi
         result.update({"mud_score": score})
         if exceeded and score >= t["mud_score_high"]:
-            open_alert("MUD", "high", {"score": score, "turbidity_ntu": z1.get("turbidity_ntu"),
-                                       "ph": ph, "ec_mscm": z1.get("ec_mscm"), "rain": rain})
+            open_alert("MUD", "high" if rain else "medium",
+                       {"score": score, "turbidity_ntu": z1.get("turbidity_ntu"),
+                        "ph": ph, "ec_mscm": z1.get("ec_mscm"), "rain": rain})
         else:
             close_alert("MUD")
     return result
@@ -2229,7 +2255,8 @@ Do this **after** the final physical arrangement is fixed (sensors taped down).
 | **S1b** | Local fallback | Same as S1 but **turn off hotspot** | same | Buzzer still sounds (local rule) ✔ shows edge resilience |
 | **S2** | **Drainage blockage** | Put the **plastic pack** at A's outlet, pour water into A | `levelA − levelB ≥ 5 cm`, `image_blocked=true` | `BLOCKAGE` alert (**medium**) on dashboard; camera image shows ⚠ |
 | **S2b** | Blockage + rain | S2 + spray rain plate | + `rain=true` | `BLOCKAGE` alert **high urgency** |
-| **S3** | **Mud flood** | Stir **soil/mud** into A (raises turbidity + EC; a little vinegar or baking soda shifts pH), spray rain | turbidity↑, EC↑, (pH out of range), rain | `MUD` alert (score ≥ 60) → buzzer + road-block LED |
+| **S3** | **Mud flood** | Stir **soil/mud** into A (raises turbidity + EC; a little vinegar or baking soda shifts pH), spray rain | turbidity↑, EC↑, (pH out of range), rain | `MUD` alert (score ≥ 60, **high**) → buzzer + road-block LED |
+| **S3b** | Mud, no rain | S3 with the rain plate **dry**; then spray it | turbidity↑, rain=false → true | `MUD` alert (**medium**), no buzzer or LED; after spraying it becomes **high** → buzzer + road-block LED |
 | **S4** | Admin cancel | Sign in on PWA → **Cancel** an active alert | — | Alert status `cancelled`; Feather receives `{"alarm":0,…,"mute":1}` → buzzer stops |
 | **S5** | Threshold change | Admin sets `flood_level_pct` to 50 | — | Flood triggers at lower water level, no reflash needed |
 

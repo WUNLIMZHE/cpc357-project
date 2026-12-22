@@ -47,7 +47,7 @@ export const SCENARIO_DATA = {
     zone1: { ...normalZone1, levelA_cm: 12.8, levelA_pct: 85, levelC_cm: 12.8, levelC_pct: 85, rain: true, local_alarm: true },
     zone2: { ...normalZone2, levelB_cm: 11.5, levelB_pct: 77 },
     eval: {
-      flood: true, blockage: false, level_diff_cm: 1.3, mud_score: 25,
+      flood: true, blockage: false, level_diff_cm: 1.3, mud_score: 0,
       zone1_over: { count: 2, total: 2, pct: 100 },
       quality_pct: normalQuality,
     },
@@ -62,7 +62,7 @@ export const SCENARIO_DATA = {
     zone1: { ...normalZone1, levelA_cm: 12.0, levelA_pct: 80, rain: true, ir_blocked: true },
     zone2: { levelB_cm: 3.0, levelB_pct: 20, image_blocked: true, image_score: 0.31 },
     eval: {
-      flood: false, blockage: true, level_diff_cm: 9.0, mud_score: 25,
+      flood: false, blockage: true, level_diff_cm: 9.0, mud_score: 0,
       zone1_over: { count: 1, total: 2, pct: 50 },
       quality_pct: normalQuality,
     },
