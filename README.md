@@ -22,7 +22,7 @@ Raspberry Pi (zone2) ─────────┼─► Mosquitto ─► Paho 
 | VM `floodsense-broker` (e2-micro, 30 GB standard disk, static IP, firewall `allow-mqtts-8883`) | `infra/main.tf` | Startup script installs Mosquitto (TLS, per-device logins, ACLs) + the subscriber as `floodsense-subscriber` |
 | Firestore `(default)` | `infra/main.tf` | Collections from guide §5: `live`, `readings`, `alerts`, `config` |
 | Artifact Registry `floodsense` + Cloud Run `floodsense-api` | `infra/main.tf` | Old images auto-deleted (free 0.5 GB) |
-| Firebase project, web app, Hosting site, **Auth** (email/password, public sign-up off), **Firestore rules** | `infra/firebase.tf` | Rules come from `firestore.rules` |
+| Firebase project, web app, Hosting sites (`floodsense-live` serves the PWA; the default site redirects to it), **Auth** (email/password, public sign-up off), **Firestore rules** | `infra/firebase.tf` | Rules come from `firestore.rules` |
 | **Vertex AI** access for the Raspberry Pi (Gemini second opinion) | `infra/ai.tf` | Service account `floodsense-pi`, role *Vertex AI User* only |
 | **Firebase Cloud Messaging** | `infra/main.tf` | API on only; sending pushes is not implemented yet (§4) |
 | Budget alert (optional) | `infra/main.tf` | Set `billing_account_id` |
@@ -42,7 +42,7 @@ floodsense/
 ├── web/            React PWA   ← guide §11 (add your own)
 ├── firmware/, raspberry-pi/    ← guide §7, §8 (add your own)
 ├── firestore.rules             ← guide §9.8
-├── firebase.json               (Hosting only)
+├── firebase.json               (Hosting only: the app site + the redirect from the default site)
 └── .github/workflows/deploy.yml
 ```
 
