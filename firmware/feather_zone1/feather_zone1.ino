@@ -34,7 +34,7 @@ const float PH_SLOPE_V         = 0.1775; // volts per pH unit (Gravity pH V2 def
 const float PH_FAULT_V         = 0.20;  // below this = pH board unpowered -> no reading (pH 14 = ~0.26 V; check: unplug board VCC, read ph_v)
 const float EC_K               = 1.0;   // EC cell constant (1413 uS/cm buffer: EC_K = 1.413 / reported mS/cm)
 const float WATER_TEMP_C       = 25.0;  // water temperature used for EC compensation (no temperature probe)
-const float LOCAL_FLOOD_PCT    = 70.0;  // [FloodSense] local fallback threshold
+const float LOCAL_FLOOD_PCT    = 80.0;  // [FloodSense] local fallback threshold (keep equal to flood_level_pct on the Settings page)
 
 // [FloodSense] Buzzer type: false = passive piezo (needs tone), true = active buzzer (just HIGH).
 // tone() also works on most active buzzers, so leave false if unsure.
