@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, Droplets, LayoutDashboard, LogIn, Siren, Traf
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { PUBLIC_MESSAGES, STATUS_LABELS } from '@/config'
+import { PUBLIC_FLOOD_MEDIUM, PUBLIC_MESSAGES, STATUS_LABELS } from '@/config'
 import { subscribeActiveAlerts, subscribeLive } from '@/data'
 import { useAuth } from '@/hooks/useAuth'
 import { useNow } from '@/hooks/useNow'
@@ -13,6 +13,11 @@ const STYLE = {
   safe: { box: 'bg-green-600', Icon: CircleCheck, advice: 'No action needed.' },
   warning: { box: 'bg-amber-500', Icon: CircleAlert, advice: 'Stay alert and avoid drains and low roads.' },
   evacuate: { box: 'bg-red-600', Icon: Siren, advice: 'Leave the area now and move to higher ground.' },
+}
+
+function publicMessage({ type, severity }) {
+  if (type === 'FLOOD' && severity === 'medium') return PUBLIC_FLOOD_MEDIUM
+  return PUBLIC_MESSAGES[type] ?? 'Flood warning in your area.'
 }
 
 function ZoneStatus({ id, name, status = 'safe' }) {
@@ -74,7 +79,7 @@ export default function PublicPage() {
                 {alerts.length === 0 && <p className="text-green-700">No warnings right now.</p>}
                 {alerts.map((a) => (
                   <div key={a.id} className={`rounded-lg border-l-4 p-3 ${a.severity === 'high' ? 'border-red-500 bg-red-50' : 'border-amber-500 bg-amber-50'}`}>
-                    <p className="font-medium">{PUBLIC_MESSAGES[a.type] ?? 'Flood warning in your area.'}</p>
+                    <p className="font-medium">{publicMessage(a)}</p>
                     <p className="text-sm text-slate-600">
                       Issued {a.created_at ? new Date(a.created_at).toLocaleTimeString() : ''}
                     </p>

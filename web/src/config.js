@@ -40,6 +40,9 @@ export const PUBLIC_MESSAGES = {
   BLOCKAGE: 'Drain blockage reported. Expect water pooling on nearby roads.',
 }
 
+// Medium flood (high water, no rain): a warning, not yet an evacuation.
+export const PUBLIC_FLOOD_MEDIUM = 'High water level in Zone 1. Stay alert and avoid drains and low roads.'
+
 export const STATUS_LABELS = {
   safe: 'Safe',
   warning: 'Warning',

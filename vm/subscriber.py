@@ -172,13 +172,13 @@ def active_override():
 
 def danger_types(types):
     """The given alert types that need the siren and road block: FLOOD or MUD at high
-    severity. A medium MUD (muddy water, no rain) is a warning on the dashboard only."""
+    severity. At medium (no rain) they are a warning on the dashboard only."""
     return sorted(t for t in types if t in ("FLOOD", "MUD") and severities.get(t) == "high")
 
 def public_status(cmd):
     """Plain-language status for the residents' page (live/state.public)."""
     zone1 = "evacuate" if danger_types(active) else \
-            "warning" if ("BLOCKAGE" in active or "MUD" in active) else "safe"
+            "warning" if active else "safe"
     zone2 = "warning" if "BLOCKAGE" in active else "safe"
     return {"zone1": zone1, "zone2": zone2, "road_closed": bool(cmd["barrier"])}
 
@@ -264,13 +264,14 @@ def evaluate():
     rain = bool(z1.get("rain"))
     result = {}
 
-    # 1) Flood risk: both containers high AND raining
+    # 1) Flood risk: both containers high; rain -> severity (dry = medium, raining = high)
     if z1:
         a, c = z1.get("levelA_pct", -1), z1.get("levelC_pct", -1)
-        flood = rain and a >= t["flood_level_pct"] and c >= t["flood_level_pct"]
+        flood = a >= t["flood_level_pct"] and c >= t["flood_level_pct"]
         result["flood"] = flood
         if flood:
-            open_alert("FLOOD", "high", {"levelA_pct": a, "levelC_pct": c, "rain": rain})
+            open_alert("FLOOD", "high" if rain else "medium",
+                       {"levelA_pct": a, "levelC_pct": c, "rain": rain})
         else:
             close_alert("FLOOD")
 

@@ -1342,7 +1342,7 @@ In Firestore console → **Start collection** `config` → document ID `threshol
 
 | Field | Value | Meaning |
 |---|---|---|
-| `flood_level_pct` | 70 | A **and** C above this + rain = FLOOD |
+| `flood_level_pct` | 70 | A **and** C at or above this = FLOOD alert (high if raining, else medium) |
 | `blockage_diff_cm` | 1.5 | A level − B level above this = BLOCKAGE |
 | `turbidity_ntu` | 100 | Above = mud indicator |
 | `ph_min` | 6.0 | Below = mud indicator |
@@ -1357,8 +1357,10 @@ In Firestore console → **Start collection** `config` → document ID `threshol
 ```mermaid
 flowchart TD
     A["MQTT message received"] --> B["Update in-memory state zone1 / zone2"]
-    B --> F{"levelA% ≥ T AND levelC% ≥ T AND rain?"}
-    F -- yes --> F1["FLOOD alert (high)<br/>cmd: alarm=1, barrier=1"]
+    B --> F{"levelA% ≥ T AND levelC% ≥ T?"}
+    F -- yes --> FR{"rain?"}
+    FR -- yes --> F1["FLOOD alert (high)<br/>cmd: alarm=1, barrier=1"]
+    FR -- no --> F2["FLOOD alert (medium)<br/>warning only"]
     B --> K{"levelA − levelB ≥ diff T?"}
     K -- no --> K2{"image_blocked?"}
     K -- yes --> R{"rain?"}
@@ -1371,12 +1373,12 @@ flowchart TD
     MH -- yes --> MR{"rain?"}
     MR -- yes --> M1["MUD alert (high)<br/>cmd: alarm=1, barrier=1"]
     MR -- no --> M2["MUD alert (medium)<br/>warning only"]
-    F1 & K3 & K4 & M1 & M2 --> W["Write alerts/* + live/state to Firestore"]
+    F1 & F2 & K3 & K4 & M1 & M2 --> W["Write alerts/* + live/state to Firestore"]
 ```
 
 An alert is **opened once** (no duplicates) while its condition is true. It is **auto-resolved** when the condition clears. If an admin **cancels** it (via FastAPI), the subscriber sees the change through a Firestore listener, silences the devices, and suppresses that alert until the condition clears.
 
-If rain starts while a **medium** BLOCKAGE or MUD alert is open, it is **raised to high**; if the medium alert had been cancelled, a new high alert opens. A high alert is not lowered when the rain stops: it stays high until its condition clears.
+If rain starts while a **medium** FLOOD, BLOCKAGE or MUD alert is open, it is **raised to high**; if the medium alert had been cancelled, a new high alert opens. A high alert is not lowered when the rain stops: it stays high until its condition clears.
 
 ### 9.6 `subscriber.py`
 
@@ -1474,7 +1476,7 @@ def close_alert(a_type):
 
 def danger_types(types):
     """The given alert types that need the siren and road block: FLOOD or MUD at high
-    severity. A medium MUD (muddy water, no rain) is a warning on the dashboard only."""
+    severity. At medium (no rain) they are a warning on the dashboard only."""
     return sorted(t for t in types if t in ("FLOOD", "MUD") and severities.get(t) == "high")
 
 def publish_commands():
@@ -1499,13 +1501,14 @@ def evaluate():
     rain = bool(z1.get("rain"))
     result = {}
 
-    # 1) Flood risk: both containers high AND raining
+    # 1) Flood risk: both containers high; rain -> severity (dry = medium, raining = high)
     if z1:
         a, c = z1.get("levelA_pct", -1), z1.get("levelC_pct", -1)
-        flood = rain and a >= t["flood_level_pct"] and c >= t["flood_level_pct"]
+        flood = a >= t["flood_level_pct"] and c >= t["flood_level_pct"]
         result["flood"] = flood
         if flood:
-            open_alert("FLOOD", "high", {"levelA_pct": a, "levelC_pct": c, "rain": rain})
+            open_alert("FLOOD", "high" if rain else "medium",
+                       {"levelA_pct": a, "levelC_pct": c, "rain": rain})
         else:
             close_alert("FLOOD")
 
@@ -2252,6 +2255,7 @@ Do this **after** the final physical arrangement is fixed (sensors taped down).
 |---|---|---|---|---|
 | **S0** | Normal | A, B, C at low level, rain plate dry, clean water | all low; rain=false | Onboard RGB green; no alerts; dashboard "No active alerts" |
 | **S1** | **Flood risk** | Fill **A and C above 70%**, spray the rain plate | `levelA_pct ≥ 70`, `levelC_pct ≥ 70`, `rain=true` | **Buzzer + blinking red onboard RGB + road-block LED on** (local *and* cloud); `FLOOD` alert (high) on dashboard |
+| **S1a** | Flood, no rain | S1 with the rain plate **dry**; then spray it | both levels ≥ 70, rain=false → true | `FLOOD` alert (**medium**), no buzzer or LED; after spraying it becomes **high** → buzzer + road-block LED |
 | **S1b** | Local fallback | Same as S1 but **turn off hotspot** | same | Buzzer still sounds (local rule) ✔ shows edge resilience |
 | **S2** | **Drainage blockage** | Put the **plastic pack** at A's outlet, pour water into A | `levelA − levelB ≥ 5 cm`, `image_blocked=true` | `BLOCKAGE` alert (**medium**) on dashboard; camera image shows ⚠ |
 | **S2b** | Blockage + rain | S2 + spray rain plate | + `rain=true` | `BLOCKAGE` alert **high urgency** |
