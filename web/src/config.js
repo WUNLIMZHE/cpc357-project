@@ -43,6 +43,10 @@ export const PUBLIC_MESSAGES = {
 // Medium flood (high water, no rain): a warning, not yet an evacuation.
 export const PUBLIC_FLOOD_MEDIUM = 'High water level in Zone 1. Stay alert and avoid drains and low roads.'
 
+// No sensor data for this long = the residents' page says the sensors are offline.
+// Telemetry normally arrives every few seconds.
+export const PUBLIC_STALE_MS = 3 * 60 * 1000
+
 export const STATUS_LABELS = {
   safe: 'Safe',
   warning: 'Warning',

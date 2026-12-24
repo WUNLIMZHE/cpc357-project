@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isRejected, onlineZone } from './live'
+import { isRejected, isStale, onlineZone } from './live'
 
 describe('onlineZone', () => {
   const zone1 = { ph: 7 }
@@ -13,6 +13,14 @@ describe('onlineZone', () => {
     expect(onlineZone({ zone1, status: { zone1: 'offline' } }, 'zone1')).toBeNull()
     expect(onlineZone({ zone1: null }, 'zone1')).toBeNull()
     expect(onlineZone(undefined, 'zone1')).toBeNull()
+  })
+})
+
+describe('isStale', () => {
+  it('is true once the last telemetry is older than the limit, or there was none', () => {
+    expect(isStale({ updated_at: 1000 }, 1500, 500)).toBe(false)
+    expect(isStale({ updated_at: 1000 }, 1501, 500)).toBe(true)
+    expect(isStale({}, 1500, 500)).toBe(true)
   })
 })
 

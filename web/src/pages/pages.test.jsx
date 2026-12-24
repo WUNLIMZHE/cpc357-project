@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeAll, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { auth, getThresholds, setScenario } from '@/data'
 import HistoryPage from './HistoryPage'
 import PublicPage from './PublicPage'
@@ -18,7 +18,10 @@ beforeEach(async () => {
     setScenario('normal')
   })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const show = (page) => render(<MemoryRouter>{page}</MemoryRouter>)
 
@@ -37,6 +40,47 @@ test('public page: blockage means both zones warning', async () => {
   await act(() => setScenario('blockage'))
   expect(screen.getByTestId('zone1-status')).toHaveTextContent('Warning')
   expect(screen.getByTestId('zone2-status')).toHaveTextContent('Warning')
+})
+
+// Move the clock on after the last sensor data, as if the devices were switched off.
+function sensorsQuietFor(minutes) {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + minutes * 60000 })
+}
+
+test('public page: old data shows unknown, but keeps the last warning visible', async () => {
+  await act(() => setScenario('flood'))
+  sensorsQuietFor(10)
+  show(<PublicPage />)
+  expect(screen.getByRole('status')).toHaveTextContent(/Sensors offline/)
+  expect(screen.getByTestId('zone1-status')).toHaveTextContent('Unknown')
+  expect(screen.getByTestId('zone2-status')).toHaveTextContent('Unknown')
+  expect(screen.getByText(/Last reported: Evacuate/)).toBeInTheDocument()
+  expect(screen.getByText(/Last reported: road closed/)).toBeInTheDocument()
+  expect(screen.getByText(/Flash flood risk in Zone 1/)).toBeInTheDocument()
+  expect(screen.getByText(/may be out of date/)).toBeInTheDocument()
+})
+
+test('public page: old data never says safe, road open or no warnings', async () => {
+  sensorsQuietFor(10)
+  show(<PublicPage />)
+  expect(screen.getByTestId('zone1-status')).toHaveTextContent('Unknown')
+  expect(screen.getByText('Road status unknown')).toBeInTheDocument()
+  expect(screen.queryByText('Road open')).not.toBeInTheDocument()
+  expect(screen.queryByText('No warnings right now.')).not.toBeInTheDocument()
+})
+
+test('public page: a short gap in the data is not offline', async () => {
+  sensorsQuietFor(2)
+  show(<PublicPage />)
+  expect(screen.getByTestId('zone1-status')).toHaveTextContent('Safe')
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+test('public page: only the offline zone is unknown when the other still reports', async () => {
+  show(<PublicPage />)
+  await act(() => setScenario('zone2_offline'))
+  expect(screen.getByTestId('zone1-status')).not.toHaveTextContent('Unknown')
+  expect(screen.getByTestId('zone2-status')).toHaveTextContent('Unknown')
 })
 
 test('public page: sign in link when signed out, console link when signed in', async () => {

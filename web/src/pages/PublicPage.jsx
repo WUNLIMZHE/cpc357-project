@@ -1,13 +1,14 @@
-import { CircleAlert, CircleCheck, Droplets, LayoutDashboard, LogIn, Siren, TrafficCone } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleHelp, Droplets, LayoutDashboard, LogIn, Siren, TrafficCone, WifiOff } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { PUBLIC_FLOOD_MEDIUM, PUBLIC_MESSAGES, STATUS_LABELS } from '@/config'
+import { PUBLIC_FLOOD_MEDIUM, PUBLIC_MESSAGES, PUBLIC_STALE_MS, STATUS_LABELS } from '@/config'
 import { subscribeActiveAlerts, subscribeLive } from '@/data'
 import { useAuth } from '@/hooks/useAuth'
 import { useNow } from '@/hooks/useNow'
 import { useSubscription } from '@/hooks/useSubscription'
 import { timeAgo } from '@/lib/format'
+import { isStale } from '@/lib/live'
 
 const STYLE = {
   safe: { box: 'bg-green-600', Icon: CircleCheck, advice: 'No action needed.' },
@@ -20,7 +21,25 @@ function publicMessage({ type, severity }) {
   return PUBLIC_MESSAGES[type] ?? 'Flood warning in your area.'
 }
 
-function ZoneStatus({ id, name, status = 'safe' }) {
+const ROAD_STYLE = {
+  closed: 'border-red-300 bg-red-50 text-red-800',
+  open: 'border-green-300 bg-green-50 text-green-800',
+  unknown: 'border-slate-300 bg-slate-100 text-slate-700',
+}
+
+// An offline zone never shows its old status as current, only as "last reported".
+function ZoneStatus({ id, name, status = 'safe', offline }) {
+  if (offline) {
+    return (
+      <div className="rounded-2xl bg-slate-600 p-6 text-white">
+        <p className="text-lg opacity-90">{name}</p>
+        <p data-testid={id} className="flex items-center gap-3 text-4xl font-bold">
+          <CircleHelp className="size-10" /> Unknown
+        </p>
+        <p className="mt-2 opacity-90">Sensors offline. Last reported: {STATUS_LABELS[status] ?? status}</p>
+      </div>
+    )
+  }
   const { box, Icon, advice } = STYLE[status] ?? STYLE.safe
   return (
     <div className={`rounded-2xl p-6 text-white ${box}`}>
@@ -40,6 +59,10 @@ export default function PublicPage() {
   const now = useNow()
   const { user } = useAuth()
   const pub = live?.public
+  const stale = isStale(live, now, PUBLIC_STALE_MS)
+  const offline = (zone) => stale || live?.status?.[zone] === 'offline'
+  const roadUnknown = offline('zone1') // the road barrier is on the Zone 1 device
+  const roadStyle = pub?.road_closed ? 'closed' : roadUnknown ? 'unknown' : 'open'
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -61,14 +84,29 @@ export default function PublicPage() {
           <p className="text-slate-500">Loading status…</p>
         ) : (
           <>
+            {stale && (
+              <div role="status" className="flex items-start gap-3 rounded-xl border-2 border-slate-400 bg-white p-4 text-slate-800">
+                <WifiOff className="mt-0.5 size-6 shrink-0" />
+                <div>
+                  <p className="text-xl font-semibold">Sensors offline — current status unknown</p>
+                  <p>
+                    {live.updated_at ? `The last data arrived ${timeAgo(live.updated_at, now)}. ` : ''}
+                    Check the conditions around you and follow advice from local authorities.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="grid gap-4 sm:grid-cols-2">
-              <ZoneStatus id="zone1-status" name="Zone 1 — high flood zone" status={pub.zone1} />
-              <ZoneStatus id="zone2-status" name="Zone 2 — downstream" status={pub.zone2} />
+              <ZoneStatus id="zone1-status" name="Zone 1 — high flood zone" status={pub.zone1} offline={offline('zone1')} />
+              <ZoneStatus id="zone2-status" name="Zone 2 — downstream" status={pub.zone2} offline={offline('zone2')} />
             </div>
 
-            <div className={`flex items-center gap-3 rounded-xl border-2 p-4 text-xl font-semibold ${pub.road_closed ? 'border-red-300 bg-red-50 text-red-800' : 'border-green-300 bg-green-50 text-green-800'}`}>
+            <div className={`flex items-center gap-3 rounded-xl border-2 p-4 text-xl font-semibold ${ROAD_STYLE[roadStyle]}`}>
               <TrafficCone className="size-8" />
-              {pub.road_closed ? 'Road closed — please use another route' : 'Road open'}
+              {pub.road_closed
+                ? `${roadUnknown ? 'Last reported: road closed' : 'Road closed'} — please use another route`
+                : roadUnknown ? 'Road status unknown' : 'Road open'}
             </div>
 
             <Card>
@@ -76,7 +114,12 @@ export default function PublicPage() {
                 <CardTitle>Current warnings</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                {alerts.length === 0 && <p className="text-green-700">No warnings right now.</p>}
+                {alerts.length === 0 && (stale
+                  ? <p className="text-slate-600">No warnings were active when the sensors went offline.</p>
+                  : <p className="text-green-700">No warnings right now.</p>)}
+                {alerts.length > 0 && stale && (
+                  <p className="text-slate-600">Sensors are offline, so these warnings may be out of date.</p>
+                )}
                 {alerts.map((a) => (
                   <div key={a.id} className={`rounded-lg border-l-4 p-3 ${a.severity === 'high' ? 'border-red-500 bg-red-50' : 'border-amber-500 bg-amber-50'}`}>
                     <p className="font-medium">{publicMessage(a)}</p>
