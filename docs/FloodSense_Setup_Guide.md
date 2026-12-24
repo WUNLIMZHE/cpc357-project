@@ -1650,14 +1650,33 @@ journalctl -u floodsense-subscriber -f      # live logs
 
 The server SDKs (VM, Cloud Run) **bypass** these rules. The rules only control what the **browser** can read directly.
 
+Signed-out visitors can read only the current status (`live/state`) and active alerts. Sensor history, the camera photo, past alerts (which contain operator emails), thresholds and the manual override need a login. No browser can write.
+
 ```js
 rules_version = '2';
+
+// Deployed by Terraform (infra/firebase.tf), NOT by `firebase deploy`.
+// These rules only apply to browsers. The VM subscriber and FastAPI use
+// service accounts, which bypass them.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /live/{doc}     { allow read: if true;  allow write: if false; }
-    match /readings/{doc} { allow read: if true;  allow write: if false; }
-    match /alerts/{doc}   { allow read: if true;  allow write: if false; }
+    // Public: current flood status only
+    match /live/state     { allow read: if true;  allow write: if false; }
+
+    // Signed-in operators only: camera photo and sensor history
+    match /live/camera    { allow read: if request.auth != null; allow write: if false; }
+    match /readings/{doc} { allow read: if request.auth != null; allow write: if false; }
+
+    // The public sees active alerts only: cancelled ones contain the operator's email.
+    // Signed-out queries must filter on status == 'active' or they are denied.
+    match /alerts/{doc} {
+      allow read: if request.auth != null || resource.data.status == 'active';
+      allow write: if false;
+    }
+
     match /config/{doc}   { allow read: if request.auth != null; allow write: if false; }
+    // Manual override (written by FastAPI /control): signed-in operators can see who set it
+    match /control/{doc}  { allow read: if request.auth != null; allow write: if false; }
   }
 }
 ```

@@ -14,3 +14,6 @@ web/dist/
 __pycache__/
 # ML: datasets and trained models
 ml/data/
+
+# video
+CPC357 Project video/
