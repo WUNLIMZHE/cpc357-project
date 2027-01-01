@@ -41,9 +41,7 @@ const float LOCAL_FLOOD_PCT    = 80.0;  // [FloodSense] local fallback threshold
 const bool BUZZER_ACTIVE     = false;
 const bool BUZZER_ACTIVE_LOW = false;   // true for 3-pin modules that sound when I/O = LOW
 
-// WiFi configuration
-const char* WIFI_SSID = "cslab";
-const char* WIFI_PWD  = "aksesg31";
+// WiFi login (WIFI_SSID / WIFI_PWD) also comes from secrets.h, see below
 
 // MQTT configuration
 const char* MQTT_SERVER       = "34.121.216.97";            // VM static external IP

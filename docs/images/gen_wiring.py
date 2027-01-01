@@ -2,8 +2,11 @@
 FloodSense wiring diagram generator.
 
 Writes (next to this script):
-  feather_zone1_wiring.svg / .png   Zone 1: Maker Feather AIoT S3 + breadboard 1 (main) + breadboard 3 (ultrasonic C)
-  rpi_zone2_wiring.svg / .png       Zone 2: Raspberry Pi + breadboard 2 (ultrasonic B) + Camera A (mounted at Container A)
+  feather_zone1_wiring.svg / .png   Zone 1: Maker Feather AIoT S3 + breadboard 1 (main) + breadboard 3 (ultrasonic A, buzzer)
+  rpi_zone2_wiring.svg / .png       Zone 2: Raspberry Pi + breadboard 2 (ultrasonic C) + camera (mounted at Container B)
+
+Container names follow the dashboard and the report. The firmware uses older names:
+  Container A = levelC (TRIG_C / ECHO_C), Container B = levelA (TRIG_A / ECHO_A), Container C = levelB (Pi)
 
 PNG rendering uses headless Chrome or Edge (no extra Python packages needed).
 Run:  python images/gen_wiring.py
@@ -222,7 +225,7 @@ def H(ref):
 
 
 C = dict(
-    v33="#f28c13", v5="#e53935", gnd="#1b1b1b", tds="#1aa3c9", ir="#6a3fb5", rain="#7cb342",
+    v33="#f28c13", v5="#e53935", gnd="#1b1b1b", tds="#1aa3c9", rain="#7cb342",
     ph="#8d6e63", turb="#3b8fe0", trigA="#f2c12e", echoA="#43a047", nodeA="#0f8f7f",
     trigC="#b05cd6", echoC="#0f8f7f", nodeC="#00897b", led="#e85a9b", buzz="#ff7043",
 )
@@ -230,11 +233,11 @@ C = dict(
 
 def zone1():
     s = Svg(2100, 1290)
-    s.text(30, 38, "FloodSense — Zone 1 node: Maker Feather AIoT S3 (Containers A & C)", size=24, weight="bold",
+    s.text(30, 38, "FloodSense — Zone 1 node: Maker Feather AIoT S3 (Containers A & B)", size=24, weight="bold",
            fill="#1a237e")
     s.text(30, 62, "Breadboard 1 (main): board placed as in the photo — left header in column b (rows 1–16), right header "
                    "in column i (rows 5–16). Plug each jumper into column a / j of that pin's row.   "
-                   "Breadboard 3: ultrasonic C junction board.", size=13, fill="#444")
+                   "Breadboard 3: ultrasonic A junction and buzzer.", size=13, fill="#444")
 
     # ---- main breadboard
     s.rect(528, 90, 562, 962, fill="#f3f3f1", stroke="#cfcfcf", sw=2, rx=10)
@@ -253,7 +256,7 @@ def zone1():
         x1 = COLX[cols[-1]] + 14
         s.rect(x0, ry(row) - 11, x1 - x0, 22, fill=fill, rx=5)
 
-    for row, fill in ((23, "#fff3b0"), (24, "#fff3b0"), (26, "#f6c6c6"), (27, "#f6c6c6"), (29, "#cfcfcf")):
+    for row, fill in ((24, "#fff3b0"), (27, "#f6c6c6"), (29, "#cfcfcf")):
         strip("abcde", row, fill)
     for row, fill in ((23, "#fbd3e6"), (25, "#fbd3e6"), (24, "#fff3b0"), (27, "#f6c6c6"), (28, "#cfcfcf")):
         strip("fghij", row, fill)
@@ -269,8 +272,7 @@ def zone1():
     for c, x in COLX.items():
         s.text(x, 1043, c, size=11, fill="#777", anchor="middle")
     mid = 805
-    for row, label in ((23, "node | LED"), (24, "junction"), (25, "LED + ►"), (26, "◄ 5V in"),
-                       (27, "5V in"), (28, "GND ►"), (29, "◄ GND")):
+    for row, label in ((23, "LED sig ►"), (24, "junction"), (25, "LED + ►"), (27, "5V in"), (28, "GND ►"), (29, "◄ GND")):
         s.text(mid, ry(row) + 4, label, size=9, anchor="middle", fill="#333", weight="bold")
 
     # ---- Feather board
@@ -298,7 +300,7 @@ def zone1():
 
     left = ["RST", "3V3", "VP", "GND", "A0 (10)", "A1 (9)", "A2 (6)", "A3 (5)", "A4 (4)", "A5 (7)", "SCK (17)",
             "MO (8)", "MI (18)", "RX (16)", "TX (15)", "DBG"]
-    left_used = {"3V3", "GND", "A2 (6)", "A3 (5)", "A4 (4)", "A5 (7)", "MO (8)"}
+    left_used = {"3V3", "GND", "A2 (6)", "A4 (4)", "A5 (7)", "MO (8)"}
     for i, lab in enumerate(left):
         y = ry(i + 1)
         used = lab in left_used
@@ -326,15 +328,12 @@ def zone1():
     s.text(805, 1120, "GND bridge: left − rail ↔ right − rail", size=12, weight="bold", anchor="middle")
 
     # ---- divider node -> GPIO jumpers
-    s.wire([H("a23"), (622, ry(23)), (622, ry(12)), H("a12")], C["ph"])
     s.wire([H("a24"), (607, ry(24)), (607, ry(10)), H("a10")], C["turb"])
     s.wire([H("j24"), (988, ry(24)), (988, ry(11)), H("j11")], C["nodeA"])
     # LED signal jumper j10 (GPIO47) -> j23
     s.wire([H("j10"), (1005, ry(10)), (1005, ry(23)), H("j23")], C["led"])
 
     # ---- resistors (main board)
-    resistor(s, *H("b23"), *H("b26"), "10k", "R1")
-    resistor(s, *H("c23"), *H("c29"), "20k", "R2", "right")
     resistor(s, *H("d24"), *H("d27"), "10k", "R1", "right")
     resistor(s, *H("e24"), *H("e29"), "20k", "R2", "right")
     resistor(s, *H("f24"), *H("f28"), "2k", "R2", "right")
@@ -355,16 +354,6 @@ def zone1():
     s.wire([tds["A"], (490, tds["A"][1]), (490, ry(7)), H("a7")], C["tds"])
     s.tag(400, 230, "EC A → A2 (GPIO6)", C["tds"])
 
-    ir = module(s, 300, 300, 170, 90, "#37474f", "IR FC-51", "LOW = object", ["VCC", "GND", "OUT"])
-    s.circle(285, 324, 9, fill="#cfd8dc", stroke="#777")
-    s.circle(285, 359, 9, fill="#222", stroke="#777")
-    s.text(230, 345, "tape above", size=9, anchor="middle", fill="#555")
-    s.text(230, 358, "A's outlet", size=9, anchor="middle", fill="#555")
-    s.wire([ir["VCC"], (480, ir["VCC"][1]), (480, ry(6)), H("L+6")], C["v33"])
-    s.wire([ir["GND"], (525, ir["GND"][1]), (525, ry(11)), H("L-11")], C["gnd"])
-    s.wire([ir["OUT"], (497, ir["OUT"][1]), (497, ry(8)), H("a8")], C["ir"])
-    s.tag(395, 414, "IR OUT → A3 (GPIO5)", C["ir"])
-
     rain = module(s, 300, 465, 170, 90, "#1565c0", "RAIN", "LOW = wet", ["VCC", "GND", "D0"])
     s.rect(40, 460, 120, 100, fill="#c0702e", stroke="#8d4f1d", sw=2, rx=3)
     for k in range(6):
@@ -376,15 +365,15 @@ def zone1():
     s.wire([rain["D0"], (510, rain["D0"][1]), (510, ry(9)), H("a9")], C["rain"])
     s.tag(392, 580, "RAIN D0 → A4 (GPIO4)", C["rain"])
 
-    ph = module(s, 300, 730, 170, 100, "#1565c0", "PH-4502C", "use Po only", ["V+", "G", "Po"])
+    ph = module(s, 300, 730, 170, 100, "#1565c0", "pH METER V2", "Gravity, output 0–3.0 V", ["+", "−", "A"])
     s.line(73, 745, 300, 745, stroke="#333", sw=3)
     s.rect(60, 760, 28, 110, fill="#90a4ae", rx=12)
     s.circle(74, 882, 13, fill="#e0f7fa", stroke="#80cbc4", sw=2)
     s.text(74, 915, "pH probe", size=10, anchor="middle", fill="#555")
-    s.wire([ph["V+"], (478, ph["V+"][1]), (478, 1168), (RRP, 1168), H("R+30")], C["v5"])
-    s.wire([ph["G"], (530, ph["G"][1]), (530, ry(22)), H("L-22")], C["gnd"])
-    s.wire([ph["Po"], (500, ph["Po"][1]), (500, ry(26)), H("a26")], C["ph"])
-    s.tag(362, 853, "pH Po → divider → MO (GPIO8)", C["ph"])
+    s.wire([ph["+"], (478, ph["+"][1]), (478, 1168), (RRP, 1168), H("R+30")], C["v5"])
+    s.wire([ph["−"], (530, ph["−"][1]), (530, ry(22)), H("L-22")], C["gnd"])
+    s.wire([ph["A"], (500, ph["A"][1]), (500, 795), (622, 795), (622, ry(12)), H("a12")], C["ph"])
+    s.tag(362, 853, "pH A → MO (GPIO8), no divider", C["ph"])
 
     tu = module(s, 300, 940, 170, 100, "#2e7d32", "TURBIDITY", "switch → A", ["V", "G", "A"])
     s.rect(60, 950, 80, 120, fill="#222", rx=12)
@@ -396,8 +385,8 @@ def zone1():
     s.wire([tu["A"], (505, tu["A"][1]), (505, ry(27)), H("a27")], C["turb"])
     s.tag(360, 1066, "TURB A → divider → A5 (GPIO7)", C["turb"])
 
-    # ---- ultrasonic A (direct to main board)
-    ua = hcsr04(s, 1290, 90, "ULTRASONIC A", "face-down over Container A")
+    # ---- ultrasonic B (firmware TRIG_A / ECHO_A, direct to main board)
+    ua = hcsr04(s, 1290, 90, "ULTRASONIC B", "face-down over Container B")
     s.wire([ua["VCC"], (1100, ua["VCC"][1]), (1100, ry(1)), H("R+1")], C["v5"])
     s.wire([ua["TRIG"], (1160, ua["TRIG"][1]), (1160, ry(8)), H("j8")], C["trigA"])
     s.wire([ua["ECHO"], (1250, ua["ECHO"][1]), (1250, ry(27)), H("j27")], C["echoA"])
@@ -405,8 +394,8 @@ def zone1():
     s.text(1415, 228, "TRIG → GPIO14 · ECHO → divider → GPIO48", size=11, anchor="middle", fill="#1a237e",
            weight="bold")
 
-    # ---- breadboard 3: ultrasonic C junction
-    bb = HalfBB(s, 1300, 262, title="Breadboard 3 — ultrasonic C junction (place next to Container C)")
+    # ---- breadboard 3: ultrasonic A junction (firmware TRIG_C / ECHO_C)
+    bb = HalfBB(s, 1300, 262, title="Breadboard 3 — ultrasonic A junction and buzzer")
     # main <-> breadboard 3 links
     s.wire([bb.at("+1"), (1110, bb.at("+1")[1]), (1110, ry(5)), H("R+5")], C["v5"])
     s.wire([bb.at("-2"), (1125, bb.at("-2")[1]), (1125, ry(6)), H("R-6")], C["gnd"])
@@ -416,8 +405,8 @@ def zone1():
     s.wire([bb.at("a9"), bb.at("-9")], C["gnd"])
     resistor(s, *bb.at("b6"), *bb.at("b11"), "1k", "R1 1 kΩ")
     resistor(s, *bb.at("d6"), *bb.at("d9"), "2k", "R2 2 kΩ")
-    # ultrasonic C
-    uc = hcsr04(s, 1830, 300, "ULTRASONIC C", "face-down over Container C", w=250)
+    # ultrasonic A
+    uc = hcsr04(s, 1830, 300, "ULTRASONIC A", "face-down over Container A", w=250)
     s.wire([uc["VCC"], (1775, uc["VCC"][1]), (1775, bb.rail("+")), bb.at("+20")], C["v5"])
     s.wire([bb.at("e15"), (bb.cx(15), 432), (1790, 432), (1790, uc["TRIG"][1]), uc["TRIG"]], C["trigC"])
     s.wire([bb.at("e11"), (bb.cx(11), 444), (1803, 444), (1803, uc["ECHO"][1]), uc["ECHO"]], C["echoC"])
@@ -447,13 +436,13 @@ def zone1():
 
     # LED callout
     s.rect(1300, 760, 330, 100, fill="#fff", stroke=C["led"], sw=1.6, rx=6)
-    s.text(1315, 782, "ROAD-BLOCK LED (replaces SG90 servo)", size=12, weight="bold", fill="#ad1457")
+    s.text(1315, 782, "ROAD-BLOCK LED", size=12, weight="bold", fill="#ad1457")
     s.text(1315, 802, "• jumper j10 (GPIO47) → j23", size=11)
     s.text(1315, 819, "• 220 Ω (red-red-brown): h23 ↔ h25", size=11)
     s.text(1315, 836, "• LED long leg (+) g25, short leg (−) g28", size=11)
     s.text(1315, 853, "  row 28 is the GND strip → no extra wire", size=11, fill="#555")
 
-    s.tag(1400, 965, "ECHO A (5 V) → divider → GPIO48", C["echoA"])
+    s.tag(1400, 965, "ECHO B (5 V) → divider → GPIO48", C["echoA"])
 
     # divider explainer
     dx, dy = 1580, 900
@@ -473,20 +462,20 @@ def zone1():
     lx, ly = 1110, 1100
     s.rect(lx, ly, 960, 175, fill="#fafafa", stroke="#ddd", sw=1.5, rx=8)
     s.text(lx + 15, ly + 24, "Legend / notes", size=15, weight="bold", fill="#1a237e")
-    items = [(C["v33"], "3.3 V (3V3 pin, row 2) — EC meter, IR, rain"),
-             (C["v5"], "5 V (USB pin, row 7) — ultrasonics A & C (via bb3), pH, turbidity"),
+    items = [(C["v33"], "3.3 V (3V3 pin, row 2) — EC meter, rain"),
+             (C["v5"], "5 V (USB pin, row 7) — ultrasonics B & A (via bb3), pH, turbidity"),
              (C["gnd"], "GND (GND pin, row 4) — both − rails bridged; bb3 − rail ← right − rail"),
-             (C["echoA"], "5 V ECHO / analog → R1/R2 divider → ≈3.3 V GPIO"),
-             (C["led"], "LED signal GPIO47 (old servo pin)"),
+             (C["echoA"], "5 V ECHO B → R1/R2 divider → ≈3.3 V GPIO"),
+             (C["led"], "LED signal GPIO47"),
              (C["buzz"], "Buzzer signal GPIO39 (bb1 j13 → bb3 f2)")]
     for k, (col, lab) in enumerate(items):
         y = ly + 48 + k * 21
         s.line(lx + 18, y - 4, lx + 58, y - 4, stroke=col, sw=5)
         s.text(lx + 70, y, lab, size=11.5)
     notes = ["ECHO: R1 1k (brown-black-red), R2 2k (red-black-red).",
-             "pH/TURB: R1 10k (brown-black-orange), R2 20k (red-black-orange).",
-             "LED: 220 Ω (red-red-brown). Servo, its 3 wires and the old",
-             "ECHO C divider (g23/h23/h26/j23/j26) are REMOVED from bb1.",
+             "TURBIDITY: R1 10k (brown-black-orange), R2 20k (red-black-orange).",
+             "pH: wired directly, its output never exceeds 3.0 V.",
+             "Code names: Container A = levelC, Container B = levelA.",
              "Do NOT use VP, GPIO2 (LED), GPIO3 (button) or DBG.",
              "Leave the bottom-left Maker port empty (shares A4/A5)."]
     for k, n in enumerate(notes):
@@ -497,19 +486,19 @@ def zone1():
 # --------------------------------------------------------------------------- Zone 2
 def zone2():
     s = Svg(1500, 980)
-    s.text(30, 38, "FloodSense — Zone 2 node: Raspberry Pi (Ultrasonic B) + Camera A at Container A (Zone 1)",
+    s.text(30, 38, "FloodSense — Zone 2 node: Raspberry Pi 4 (Ultrasonic C) + Camera at Container B (Zone 1)",
            size=22, weight="bold", fill="#1a237e")
     s.text(30, 64, "Pi GPIO is 3.3 V only — the HC-SR04 ECHO MUST go through the 1 kΩ / 2 kΩ voltage divider.  "
-                   "The camera only plugs into the Pi; it is MOUNTED in Zone 1 over Container A.",
+                   "The camera only plugs into the Pi; it is MOUNTED in Zone 1 over Container B.",
            size=13.5, weight="bold", fill="#c62828")
 
     # zone frames
     s.rect(720, 128, 770, 380, fill="none", stroke="#1e66c8", sw=2, rx=10, dash="8 6")
-    s.text(1480, 147, "ZONE 2 — downstream (Container B)", size=12, weight="bold", fill="#1e66c8", anchor="end")
+    s.text(1480, 147, "ZONE 2 — downstream (Container C)", size=12, weight="bold", fill="#1e66c8", anchor="end")
     s.rect(835, 735, 650, 220, fill="#fff5f5", stroke="#d32f2f", sw=2, rx=10, dash="8 6")
-    s.text(1475, 755, "ZONE 1 — high flood zone (Container A)", size=12, weight="bold", fill="#d32f2f", anchor="end")
+    s.text(1475, 755, "ZONE 1 — high flood zone (Container B)", size=12, weight="bold", fill="#d32f2f", anchor="end")
 
-    bb = HalfBB(s, 740, 150, title="Breadboard 2 — ultrasonic B divider")
+    bb = HalfBB(s, 740, 150, title="Breadboard 2 — ultrasonic C divider")
 
     # Pi
     s.rect(60, 540, 600, 380, fill="#2e7d32", stroke="#1b5e20", sw=2, rx=14)
@@ -536,7 +525,7 @@ def zone2():
         s.text(687, y + 32, lab, size=11, fill="#333", anchor="middle", weight="bold")
     s.rect(460, 690, 110, 22, fill="#f5f5f5", stroke="#999")
     s.text(515, 682, "CAMERA (CSI)", size=10, fill="#fff", anchor="middle", weight="bold")
-    s.text(310, 890, "RASPBERRY PI — Zone 2 node", size=18, fill="#fff", anchor="middle", weight="bold")
+    s.text(310, 890, "RASPBERRY PI 4 — Zone 2 node", size=18, fill="#fff", anchor="middle", weight="bold")
 
     # wires Pi -> breadboard
     def lab(x, y, t, col):
@@ -555,7 +544,7 @@ def zone2():
     resistor(s, *bb.at("b6"), *bb.at("b11"), "1k", "R1 1 kΩ")
     resistor(s, *bb.at("d6"), *bb.at("d9"), "2k", "R2 2 kΩ")
 
-    ub = hcsr04(s, 1250, 170, "ULTRASONIC B", "face-down over Container B", w=220)
+    ub = hcsr04(s, 1250, 170, "ULTRASONIC C", "face-down over Container C", w=220)
     s.wire([bb.at("+20"), (1215, bb.rail("+")), (1215, ub["VCC"][1]), ub["VCC"]], C["v5"])
     s.wire([bb.at("e15"), (bb.cx(15), 322), (1225, 322), (1225, ub["TRIG"][1]), ub["TRIG"]], C["trigA"])
     s.wire([bb.at("e11"), (bb.cx(11), 334), (1235, 334), (1235, ub["ECHO"][1]), ub["ECHO"]], C["nodeA"])
@@ -569,24 +558,22 @@ def zone2():
              "• Pi pin 16 (GPIO23) → column 15 ← HC-SR04 TRIG (3.3 V trigger is fine)",
              "• HC-SR04 ECHO → column 11 → R1 1 kΩ → column 6 (node) → Pi pin 18 (GPIO24)",
              "• Node (column 6) → R2 2 kΩ → column 9 → GND rail   5 V × 2/3 ≈ 3.3 V",
-             "• Camera A ribbon → CSI connector (Pi 5: 22-to-15-pin cable). Use a 30–50 cm ribbon so",
-             "  the Pi can stay in Zone 2 while the camera sits on Container A in Zone 1."]
+             "• Camera ribbon → CSI connector. The Pi stays in Zone 2, the camera sits over Container B.",
+             "• Code name: Container C = levelB (levelB_cm, SENSOR_HEIGHT_B_CM)"]
     for k, t in enumerate(lines):
         s.text(760, 568 + k * 21, t, size=12.5, fill="#333")
 
     # camera (Zone 1)
     s.wire([(515, 712), (515, 845), (870, 845)], "#d9d9d9", sw=14, dots=False)
     s.wire([(515, 712), (515, 845), (870, 845)], "#9e9e9e", sw=2, dash="7 5", dots=False)
-    s.text(775, 830, "CSI ribbon 30–50 cm", size=11, weight="bold", fill="#555", anchor="middle")
+    s.text(775, 830, "CSI ribbon", size=11, weight="bold", fill="#555", anchor="middle")
     s.rect(870, 790, 100, 100, fill="#2e7d32", stroke="#1b5e20", sw=2, rx=6)
     s.circle(920, 840, 24, fill="#333", stroke="#111", sw=2)
     s.circle(920, 840, 11, fill="#283593")
-    s.text(990, 800, "CAMERA MODULE (Camera A) — Zone 1", size=15, weight="bold", fill="#222")
-    for k, t in enumerate(["Mounted on stand 1 at Container A, pointing at A's outlet (blockage pack).",
-                           "No stand: tape it to a book stack, side view through the clear wall of A.",
-                           "Wired to the Pi only because the camera needs the Pi's CSI port.",
-                           "Stock 15 cm ribbon? Then the Pi must sit right beside Container A",
-                           "and ultrasonic B reaches Container B with 30 cm jumpers."]):
+    s.text(990, 800, "CAMERA MODULE — Zone 1", size=15, weight="bold", fill="#222")
+    for k, t in enumerate(["Mounted over Container B, looking down at the water (blockage pack).",
+                           "Wired to the Pi because the camera needs the Pi's CSI port.",
+                           "Mounted upside down: zone2_node.py rotates each frame by 180°."]):
         s.text(990, 824 + k * 20, t, size=11.5, fill="#444" if k < 3 else "#777")
     return s
 
