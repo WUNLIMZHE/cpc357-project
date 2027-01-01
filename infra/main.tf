@@ -182,7 +182,7 @@ resource "google_compute_instance" "broker" {
   # Lab Sheet 5 §2 automated: Mosquitto + Paho subscriber (vm/subscriber.py).
   # Set through `metadata` (not metadata_startup_script) so a subscriber change
   # updates the VM in place instead of recreating it. The script runs at boot,
-  # so reboot the VM after changing it (see README).
+  # so reboot the VM after changing it (see docs/DEPLOYMENT.md).
   metadata = {
     startup-script = templatefile("${path.module}/startup.sh.tftpl", {
       project_id    = var.project_id
